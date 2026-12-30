@@ -80,7 +80,36 @@ const shot = async (name: string) => {
   await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
   await wait(300);
 };
-const pressWord = async (label: string, words: string) => hand.reach(label, (words: string) => [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1) ?? null, words);
+const clickAt = async (where: () => Promise<{ x: number; y: number; over: string }>, label: string) => {
+  let at = await where();
+  for (let still = 0; still < 3;) { await wait(80); const next = await where(); still = next.x === at.x && next.y === at.y ? still + 1 : 0; at = next; }
+  assert.equal(at.over, "", label + " is covered by " + at.over);
+  await hand.click(at.x, at.y);
+};
+const pressWord = async (label: string, words: string) => {
+  await hand.until(label, (words: string) => {
+    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
+    if (found) found.scrollIntoView({ block: "center" });
+    return !!found;
+  }, words);
+  await clickAt(() => hand.run((words: string) => {
+    const found = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1)!;
+    const box = found.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2, over = document.elementFromPoint(x, y);
+    return { x, y, over: over && !found.contains(over) && !over.contains(found) ? (over as HTMLElement).className || over.tagName : "" };
+  }, words), label + ' "' + words + '"');
+};
+const pressRow = async (rowName: string) => {
+  await hand.until("the row " + rowName, (rowName: string) => {
+    const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === rowName);
+    if (row) row.scrollIntoView({ block: "center" });
+    return !!row && !!row.querySelector("button");
+  }, rowName);
+  await clickAt(() => hand.run((rowName: string) => {
+    const row = [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].find(one => one.querySelector<HTMLElement>(".orbit-setting-row-name")?.innerText.trim() === rowName)!;
+    const button = row.querySelector<HTMLElement>("button")!, box = button.getBoundingClientRect(), x = box.left + box.width / 2, y = box.top + box.height / 2, over = document.elementFromPoint(x, y);
+    return { x, y, over: over && !button.contains(over) && !over.contains(button) ? (over as HTMLElement).className || over.tagName : "" };
+  }, rowName), "the control of " + rowName);
+};
 const openNote = async () => {
   await hand.run(async () => {
     const { app } = window as any;
@@ -193,7 +222,7 @@ const steps: [string, () => Promise<void>][] = [
     await shot("agents");
   }],
   ["the terms say that AlphainO uses the sign-in too, and the plan pays", async () => {
-    await hand.pressRow(t("内容发送给", "Who receives what you ask"));
+    await pressRow(t("内容发送给", "Who receives what you ask"));
     await hand.until("the terms dialog", () => !!document.querySelector(".orbit-dialog")?.innerText.includes("AlphainO"));
     const words = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
     assert.ok(words.includes(t("由你在 Pi 中登录的 ChatGPT (Codex) 1 订阅承担，不计入每月费用上限。", "Covered by the ChatGPT (Codex) 1 subscription you have signed in to in Pi. It doesn't count towards the monthly limit.")), words.slice(0, 600));
