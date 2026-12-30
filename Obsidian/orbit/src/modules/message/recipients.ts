@@ -223,9 +223,9 @@ export function discoverTeamRecipients({
   for (const row of history) {
     if (row.$.private || row.$.made.old) continue;
     const writer = creditedAuthor(row.$.made, row.$.last, { workspace: "team", identity });
-    if (writer) {
+    if (writer && !departed.has(writer.person)) {
       addPerson(writer.person);
-      if (writer.agent) addAgent(writer.person, writer.agent, writer.agent);
+      if (writer.agent) addAgent(address.get(writer.person) ?? writer.person, writer.agent, writer.agent);
     }
     for (const one of row.to) {
       if (one.to === "person") addPerson(one.person);

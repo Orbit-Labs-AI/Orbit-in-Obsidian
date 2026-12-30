@@ -245,6 +245,12 @@ test("recipient history offers a writer and their agent only while the record cr
   assert.deepEqual(choices(), base);
   states.set("bob", "proven");
   assert.deepEqual(choices(), ["agent:bob:pi", ...base, "person:bob"]);
+  states.set("bob", { state: "proven", person: "gh-bob" });
+  const listed = discoverTeamRecipients({
+    me: "ada", identity: reads, history,
+    members: [{ key: "gh-bob", name: "Bob", stands: "confirmed", ids: ["bob"], left: false }],
+  });
+  assert.deepEqual(listed.map(one => one.id).sort(), ["agent:bob:pi", ...base, "person:bob"]);
   states.set("bob", "unproven");
   assert.deepEqual(choices(), base);
 });
