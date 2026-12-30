@@ -315,6 +315,17 @@ test("a project shows the memories about it and a task those that came from it, 
   await project.settle();
   const blank = here.dom.win.document.querySelector<HTMLElement>(".orbit-dialog");
   assert.ok(blank, "the page for a new memory opens");
+  assert.doesNotMatch(clean(blank), /an unknown day|no last day/);
+  assert.ok(blank.querySelector('[placeholder="Details (optional)"]'));
+  const addDetails = [...blank.querySelectorAll("button")].find(one => clean(one) === "Add details");
+  assert.ok(addDetails);
+  addDetails.click();
+  await project.settle();
+  const menu = here.dom.win.document.querySelector(".orbit-menu")!;
+  assert.match(clean(menu), /Since/);
+  assert.match(clean(menu), /Until/);
+  here.dom.pressKey("Escape");
+  await project.settle();
   const field = blank.querySelector<HTMLTextAreaElement>("textarea.standin-field");
   assert.ok(field, "the words of the new entry can be typed");
   assert.match(field.getAttribute("placeholder") ?? "", /What should be remembered\?/);
