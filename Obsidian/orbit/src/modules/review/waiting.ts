@@ -11,7 +11,7 @@ import type { Names } from "./names.ts";
 import { standingOf, type ReviewNow, type Reviews } from "./read.ts";
 import { shownHere } from "./state.ts";
 import { offeredOf, type Offering } from "./steps.ts";
-import { toldOf, type Looker, type Told } from "./told.ts";
+import { dueToldOf, toldOf, type Looker, type Told } from "./told.ts";
 
 const FIVE_MINUTES = 5 * 60 * 1_000;
 
@@ -29,8 +29,6 @@ const said = (context: Context, told: Told | null): string | null => {
   const [zh, en] = fill([told.words.zh, told.words.en], told.with);
   return context.say({ zh, en });
 };
-
-const withNote = (told: string | null, note: string): string | null => told && note.trim() ? `${told} ${note}` : told;
 
 /** Whoever gave the review back in this round and has not been asked again since. */
 function givenBackBy(one: ReviewNow): readonly string[] {
@@ -91,7 +89,7 @@ export function waitingReviews(context: Context, reads: Reviews, names: Names): 
               !solo && sender ? { person: sender, agent: null } : null);
           }
         } else if (state === "waiting" || state === "revised") {
-          if (askedMe) push("review", `${round}:ask:${digest(JSON.stringify([...one.held.asked].sort()))}`, withNote(said(context, toldOf(standing, looker)), one.note), fromAsker);
+          if (askedMe) push("review", `${round}:ask:${digest(JSON.stringify([...one.held.asked].sort()))}`, [said(context, dueToldOf(due, looker)), one.note.trim()].filter(Boolean).join(" ") || null, fromAsker);
           else if (!solo && ((one.askedBy?.person === me && (nobodyLeft || backs.length > 0)) || (nobodyLeft && turn.includes(me)))) {
             push("settle", `${round}:settle:${digest(JSON.stringify(backs.length ? backs : ["nobody"]))}`, context.say(settleWords), fromAsker);
           }

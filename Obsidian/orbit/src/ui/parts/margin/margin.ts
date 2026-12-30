@@ -123,7 +123,7 @@ export const Margin = component({
   const arrange = () => {
     const now = content.peek();
     if (!now) return;
-    const marks = asMarks.peek(), head = marks || !now.head ? 0 : headInset + (heights.get("head:") ?? 0) + GAP;
+    const marks = asMarks.peek(), head = marks ? headInset : now.head ? headInset + (heights.get("head:") ?? 0) + GAP : 0;
     const items = now.cards.flatMap(({ id, at }): readonly Standing[] => { const line = at === null ? null : tops.get(id); return line === undefined || line === null && at !== null ? [] : [{ id, line, height: heightOf(id) }]; });
     placed = standApart(items, { first: marks ? null : now.open, gap: marks ? 2 : GAP, top: head });
     const last = now.cards.reduce<MarginCard | null>((late, one) => one.at !== null && one.at >= (late?.at ?? 0) ? one : late, null);
@@ -145,8 +145,14 @@ export const Margin = component({
     const now = lines.peek();
     now?.soon(() => {
       const found = new Map(content.peek()?.cards.map(({ id }) => { const at = now.places.at(id); return [id, at === null ? null : now.topOf(at)] as const; }));
-      const inset = Math.max(0, (drawn.get("head:")?.offsetTop ?? 0) - now.scroller.scrollTop);
-      const low = now.scroller.scrollTop + now.text.getBoundingClientRect().bottom - now.scroller.getBoundingClientRect().top;
+      const origin = now.scroller.getBoundingClientRect().top - now.scroller.scrollTop;
+      let inset = 0;
+      if (!asMarks.peek()) inset = Math.max(0, (drawn.get("head:")?.offsetTop ?? 0) - now.scroller.scrollTop);
+      else if (finger.peek() && content.peek()?.cards.some(card => card.at === null)) {
+        const title = now.scroller.querySelector(".inline-title")?.getBoundingClientRect();
+        inset = Math.max(0, title?.height ? title.top - origin : now.topOf(0) ?? 0);
+      }
+      const low = now.text.getBoundingClientRect().bottom - origin;
       return () => { if (lines.peek() === now) { tops = found; headInset = inset; bottom = low; arrange(); } };
     });
   };

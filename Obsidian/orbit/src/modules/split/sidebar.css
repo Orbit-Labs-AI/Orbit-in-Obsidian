@@ -64,6 +64,10 @@
     }
   }
 
+  .orbit-split-head:not(:hover, :focus-within) :is(.orbit-icon-row-letters, .orbit-icon-row-more) {
+    opacity: 0;
+  }
+
   .orbit-split-head .orbit-action-row > .orbit-button:hover {
     color: var(--orbit-ink);
   }

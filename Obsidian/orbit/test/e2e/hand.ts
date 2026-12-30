@@ -148,7 +148,12 @@ export class Hand {
     await this.run(() => {
       const app = (window as any).opener?.app ?? (window as any).app;
       const root = app.workspace.activeLeaf.view.contentEl as HTMLElement;
-      root.querySelector<HTMLElement>("[data-finding] .orbit-page-find > button")?.click();
+      if (root.querySelector("[data-finding] .orbit-page-find")) {
+        const hadStop = root.hasAttribute("tabindex");
+        if (!hadStop) root.tabIndex = -1;
+        root.focus();
+        if (!hadStop) root.removeAttribute("tabindex");
+      }
       root.querySelector<HTMLElement>(".orbit-page-title button")!.focus();
     });
   }

@@ -6,10 +6,21 @@ import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit } from "../../../src/kernel/index.ts";
 import { newPullUrl, projectForFolder, select, foreign, urlOf } from "../../../src/modules/forge/display.ts";
 import { ageOf, openNewIssueDialog, rowStatus } from "../../../src/modules/forge/view.ts";
+import { status } from "../../../src/modules/forge/item/page.ts";
+import { localDay, stampText } from "../../../src/shared/day.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { forgeModules } from "./fixture.ts";
 import { FakeGitHub } from "./fake-github.ts";
+
+test("the retry time uses the same local clock and date as the rest of the page in each language", () => {
+  const at = "2026-12-29T10:05:37Z", until = Date.parse(at), now = until - 1;
+  const view = status({ source: "copy", checked: now, partial: false, items: [], conversation: [], until }, now, async () => {});
+  assert.ok(view && typeof view === "object" && "props" in view);
+  for (const [i, lang] of (["zh", "en"] as const).entries()) {
+    assert.ok(view.props.text[i].includes(stampText(at, lang, localDay(now))), view.props.text[i]);
+  }
+});
 
 test("a clock set backwards does not make an old copy look recent", () => {
   const age = ageOf({ source: "copy", checked: 86_400_001, partial: false, items: [], conversation: [] }, 1);

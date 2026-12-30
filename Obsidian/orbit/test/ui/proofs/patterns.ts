@@ -68,6 +68,24 @@ const late = (look: "talk" | "exchange"): readonly Proof[] => [
 ];
 
 export const patterns: readonly Proof[] = [
+  { name: "the only action on a switched-off page lines up with its explanation at reading width", async run({ screen }) {
+    const layout = await screen.run(() => {
+      orbit.stand("off", () => orbit.h(orbit.EmptyState, {
+        kind: "off", reason: ["需要 Git 同步", "Git sync required"],
+        detail: ["建立团队空间之前，请先设置 Git 同步。", "Set up Git sync before you create a team workspace."],
+        primary: { label: ["设置 Git 同步", "Set up Git sync"], onPress: () => {} },
+      }), "width:960px");
+      const reason = document.querySelector("#off .orbit-empty-state-reason")!;
+      const button = document.querySelector("#off button")!;
+      const detail = document.querySelector("#off .orbit-empty-state-detail")!;
+      return { width: reason.parentElement!.clientWidth, wrap: getComputedStyle(detail).textWrapStyle,
+        offset: button.getBoundingClientRect().left - reason.getBoundingClientRect().left, tone: button.getAttribute("data-tone") };
+    });
+    assert.equal(layout.offset, 0);
+    assert.equal(layout.tone, "main");
+    assert.equal(layout.wrap, "pretty");
+    assert.ok(layout.width > 500 && layout.width <= 720, `reading width: ${layout.width}`);
+  } },
   {
     name: "empty state names why nothing is shown, runs its exit, stays quiet when locked, and fits 360 px",
     async run({ screen }) {
