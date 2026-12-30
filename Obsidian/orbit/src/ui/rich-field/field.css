@@ -235,16 +235,18 @@
     min-height: 0;
     overflow: hidden auto;
   }
-  /* One place to write: the words, what is said about sending them, and the press that sends share one edge. */
-  .orbit-composer {
+  .orbit-composer,
+  .orbit-composer-frame {
     display: flex;
     flex-direction: column;
     min-width: 0;
+  }
+  .orbit-composer-frame {
     border: 1px solid var(--orbit-edge, var(--background-modifier-border-hover));
     border-radius: calc(var(--orbit-round, var(--radius-m)) + 3px);
     background: var(--background-modifier-form-field);
   }
-  .orbit-composer:has(.orbit-field:focus-within) {
+  .orbit-composer-frame:has(.orbit-field:focus-within) {
     border-color: var(--background-modifier-border-focus);
   }
   .orbit-composer .orbit-field {
@@ -259,12 +261,12 @@
   .orbit-composer .orbit-field[data-shape="short"] .cm-content {
     min-height: calc(1lh + 13px) !important;
   }
-  .orbit-composer:has(> .orbit-field[data-shape="long"]) {
+  .orbit-composer:has(.orbit-field[data-shape="long"]),
+  .orbit-composer-frame:has(> .orbit-field[data-shape="long"]) {
     flex: 1 1 auto;
     min-height: 0;
   }
-  .orbit-composer > .orbit-writing-bar,
-  .orbit-composer > .orbit-composer-strip {
+  .orbit-composer-frame > .orbit-writing-bar {
     margin-top: 0;
     padding: 4px 12px;
   }
@@ -333,17 +335,29 @@
     border-radius: var(--orbit-round);
     padding: 8px 12px;
   }
-  .orbit-composer-strip {
+  .orbit-composer-strip,
+  .orbit-composer-under {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 12px;
     margin-top: 6px;
-    color: var(--text-muted);
-    font-size: var(--font-ui-small);
+    color: var(--orbit-soft, var(--text-muted));
+    font-size: var(--orbit-side, var(--font-ui-small));
+    line-height: 1.45;
   }
-  .orbit-composer-strip > * {
+  .orbit-composer-under {
+    align-items: baseline;
+    gap: 2px 12px;
+  }
+  .orbit-composer-strip > *,
+  .orbit-composer-under .orbit-action-row,
+  .orbit-composer-under .orbit-action-row ~ .orbit-sentence-pattern {
     flex: 1 1 100%;
     min-width: 0;
+  }
+  .orbit-composer-under [data-slot="ask"],
+  .orbit-composer-under .orbit-root {
+    display: contents;
   }
   .orbit-pick-chip {
     border-radius: var(--radius-s);

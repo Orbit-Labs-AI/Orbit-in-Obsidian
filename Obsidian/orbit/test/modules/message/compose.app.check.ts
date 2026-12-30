@@ -1,9 +1,10 @@
+import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const shots = process.argv[2] ?? process.env.ORBIT_GATE_OUT;
+const { shots } = appCheckArgs();
 
 const session = await openOrbitApp({
   name: "message-compose",
@@ -104,22 +105,39 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
     const dlg = document.querySelector<HTMLElement>(".orbit-dialog")!;
     const text = dlg.innerText;
     const accentButtons = [...dlg.querySelectorAll<HTMLElement>('button[data-tone="main"], button.mod-cta')].filter(b => b.getClientRects().length > 0);
+    const frame = dlg.querySelector<HTMLElement>(".orbit-composer-frame");
+    const under = dlg.querySelector<HTMLElement>(".orbit-composer-under");
     const askSlot = dlg.querySelector<HTMLElement>('[data-slot="ask"]');
     const foot = dlg.querySelector<HTMLElement>(".orbit-composer-foot");
+    const sendBtn = foot?.querySelector<HTMLElement>("button.mod-cta");
+    const sendRect = sendBtn?.getBoundingClientRect();
+    const hit = sendRect ? document.elementFromPoint(sendRect.left + sendRect.width / 2, sendRect.top + sendRect.height / 2) : null;
+    const body = dlg.querySelector<HTMLElement>(".orbit-dialog-body");
+    const pickerRect = dlg.querySelector<HTMLElement>(".orbit-picker")?.getBoundingClientRect();
     const addTitleBtn = [...dlg.querySelectorAll<HTMLElement>("button")].find(b => b.innerText.trim() === "Add a title");
+    const titleRect = addTitleBtn?.getBoundingClientRect();
+    const frameRect = frame?.getBoundingClientRect();
     const titleInputs = [...dlg.querySelectorAll<HTMLInputElement>("input")].filter(i => i.getClientRects().length > 0);
     return {
       hasReadsLine: text.includes("Readers:"),
       accentCount: accentButtons.length,
       accentLabels: accentButtons.map(b => b.innerText.trim()),
-      askBeforeFoot: Boolean(askSlot && foot && askSlot.nextElementSibling === foot),
+      askBelowFrame: Boolean(frame && under && askSlot && foot && frame.contains(foot) && !frame.contains(askSlot) && under.contains(askSlot) && frame.nextElementSibling === under),
+      sendClear: Boolean(sendBtn && hit && sendBtn.contains(hit)),
+      fitsWithoutScroll: Boolean(body && body.scrollHeight <= body.clientHeight + 1),
+      pickerToTitle: pickerRect && titleRect ? Math.round(titleRect.top - pickerRect.bottom) : -1,
+      titleToFrame: titleRect && frameRect ? Math.round(frameRect.top - titleRect.bottom) : -1,
       hasAddTitle: Boolean(addTitleBtn),
       visibleInputCount: titleInputs.length,
     };
   });
   assert.equal(restCheck.hasReadsLine, true, "dialog must show who-reads summary line");
   assert.equal(restCheck.accentCount, 1, `dialog must have exactly 1 filled accent button (Send), got ${JSON.stringify(restCheck.accentLabels)}`);
-  assert.equal(restCheck.askBeforeFoot, true, "dialog must reserve empty [data-slot=ask] above Send footer for piece 6");
+  assert.equal(restCheck.askBelowFrame, true, "readers and [data-slot=ask] must stand below .orbit-composer-frame");
+  assert.equal(restCheck.sendClear, true, "Send button must remain whole and uncovered inside .orbit-composer-frame");
+  assert.equal(restCheck.fitsWithoutScroll, true, "compose dialog must fit at 1100x800 without scrolling");
+  assert.ok(restCheck.pickerToTitle >= 12 && restCheck.pickerToTitle <= 16, `To -> Add a title gap must be 12..16px, got ${restCheck.pickerToTitle}`);
+  assert.ok(restCheck.titleToFrame >= 12 && restCheck.titleToFrame <= 16, `Add a title -> composer frame gap must be 12..16px, got ${restCheck.titleToFrame}`);
   assert.equal(restCheck.hasAddTitle, true, "empty title must stay behind Add a title at rest");
   assert.equal(restCheck.visibleInputCount, 0, "no extra text/number inputs open at rest");
   await checkNoColleagueWords(".orbit-dialog", "compose en rest");
