@@ -315,4 +315,23 @@ export const actions: readonly Proof[] = [
     assert.ok(Math.abs(seen.mainWidth - seen.actWidth) <= 1, JSON.stringify(seen));
     await screen.key("Escape");
   } },
+  { name: "a module's scoped rule sets the sentence's least width on a row with an end button", async run({ screen }) {
+    const seen = await screen.run(() => {
+      const { createElement: e, ActionRow, Button, sentence } = orbit;
+      const sheet = document.createElement("style");
+      sheet.id = "probe-scope";
+      sheet.textContent = "@layer orbit.parts { .orbit-scope .orbit-action-row > .orbit-sentence-pattern { min-inline-size: 0; } }";
+      document.head.append(sheet);
+      try {
+        const row = (label: readonly [string, string]) => e(ActionRow, { label, end: e(Button, { label: ["保存", "Save"], onPress: () => {} }) }, sentence(["定稿第三章", "Final chapter"], {}));
+        orbit.stand("scope-row", () => e("div", { class: "orbit orbit-scope", style: "display:block" }, row(["操作", "Actions"])), "width:360px;padding:20px");
+        orbit.stand("plain-row", () => row(["操作", "Actions"]), "width:360px;padding:20px");
+        return {
+          scoped: getComputedStyle(document.querySelector("#scope-row .orbit-sentence-pattern")!).minInlineSize,
+          plain: getComputedStyle(document.querySelector("#plain-row .orbit-sentence-pattern")!).minInlineSize,
+        };
+      } finally { sheet.remove(); }
+    });
+    assert.deepEqual(seen, { scoped: "0px", plain: "50%" });
+  } },
 ];

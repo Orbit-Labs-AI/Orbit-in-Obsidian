@@ -33,21 +33,87 @@ test("team setup checks the working copy and remembers a maintainer list removed
   assert.equal(await allowed(), false);
 });
 
-test("team setup waits for a remote download and cannot replace a shared log in Git history", { tags: ["guard.hand-over-maintainers"] }, async t => {
-  const { root, write, commit, git } = await lab(t);
+test("team setup allows solo logs and empty remotes, refuses unreachable remotes and historical rosters", { tags: ["guard.hand-over-maintainers"] }, async t => {
+  const { root, write, commit, git, home, at } = await lab(t);
   const repo = await openLocalGit(root);
   t.after(() => repo.dispose());
   const guard = new DesktopGuard(root, { now: Date.now }, () => repo);
   const allowed = () => guard.mayBegin(() => true, t.signal);
+
   await git("remote", "add", "origin", "../offline.git");
   assert.equal(await allowed(), false);
+
+  const bare = join(home, "empty.git");
+  await at(home, "init", "-q", "--bare", bare);
+  await git("remote", "set-url", "origin", bare);
+  assert.equal(await allowed(), true);
+
   await git("remote", "remove", "origin");
+  await write(".gitattributes", "*.jsonl binary\n");
   const path = "Orbit-Ob/log/device/log.jsonl";
-  await write(path, "{}");
+  await write(path, '{"v":1,"do":[{"in":"task.tasks","id":"t1","set":{"title":"solo"}}],"words":"{\\"in\\":\\"guard.maintainers\\"}"}\n');
+  await commit();
+  assert.equal(await allowed(), true);
+
+  await write(path, '{"v":1,"do":[{"in":"guard.maintainers","id":"team","set":{"members":["alice"]}}]}\n');
   await commit();
   await git("rm", path);
   await commit();
   assert.equal(await allowed(), false);
+});
+
+test("team setup refuses a roster introduced only by a merge commit and handles 200 solo backup commits", { tags: ["guard.hand-over-maintainers"] }, async t => {
+  const solo = await lab(t);
+  const { execFileSync } = await import("node:child_process");
+  const lines: string[] = [];
+  for (let i = 0; i < 200; i++) {
+    const body = `{"v":1,"do":[{"in":"task.tasks","id":"t${i}","set":{}}]}\n`;
+    lines.push(
+      "commit refs/heads/main",
+      `committer Author <author@example.invalid> ${1700000000 + i} +0000`,
+      `data ${Buffer.byteLength(`backup ${i}`)}`,
+      `backup ${i}`,
+      `M 100644 inline Orbit-Ob/log/dev/solo-${i}.jsonl`,
+      `data ${Buffer.byteLength(body)}`,
+      body,
+    );
+  }
+  lines.push("done\n");
+  execFileSync("git", ["fast-import", "--quiet"], { cwd: solo.root, env: solo.env, input: lines.join("\n") });
+  await solo.git("checkout", "-qf", "main");
+  const soloRepo = await openLocalGit(solo.root);
+  t.after(() => soloRepo.dispose());
+  const soloGuard = new DesktopGuard(solo.root, { now: Date.now }, () => soloRepo);
+  assert.equal(await soloGuard.mayBegin(() => true, t.signal), true);
+
+  const merged = await lab(t);
+  await merged.write("Note.md", "base");
+  await merged.commit("base");
+  await merged.git("checkout", "-qb", "side");
+  await merged.write("Side.md", "side");
+  await merged.commit("side");
+  await merged.git("checkout", "-q", "main");
+  await merged.write("Main.md", "main");
+  await merged.commit("main");
+  await merged.git("merge", "--no-commit", "--no-ff", "side");
+  await merged.write("Orbit-Ob/log/dev/evil.jsonl", '{"v":1,"do":[{"in":"guard.maintainers","id":"team","set":{"members":["alice"]}}]}\n');
+  await merged.git("add", "Orbit-Ob/log/dev/evil.jsonl");
+  await merged.git("commit", "-qm", "evil merge");
+  await merged.git("rm", "Orbit-Ob/log/dev/evil.jsonl");
+  await merged.commit("clean");
+  const mergedRepo = await openLocalGit(merged.root);
+  t.after(() => mergedRepo.dispose());
+  const mergedGuard = new DesktopGuard(merged.root, { now: Date.now }, () => mergedRepo);
+  assert.equal(await mergedGuard.mayBegin(() => true, t.signal), false);
+});
+
+test("emptyRosterHistory refuses when bounded search times out", { tags: ["guard.hand-over-maintainers"] }, async t => {
+  const { root, write, commit } = await lab(t);
+  await write("Note.md", "hello");
+  await commit();
+  const repo = await openLocalGit(root);
+  t.after(() => repo.dispose());
+  assert.equal(await repo.signing.emptyRosterHistory(() => true, [], t.signal, { timeout: 1 }), false);
 });
 
 test("only an intact managed hook is compatible with the carrier; an edited hook belongs to the user", { tags: ["guard.git-hook"] }, async t => {

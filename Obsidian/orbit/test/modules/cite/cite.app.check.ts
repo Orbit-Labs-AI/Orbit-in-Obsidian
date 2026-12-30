@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
+const MOD = process.platform === "darwin" ? 4 : 2;
 const original = "Estuary currents", corrected = "Estuary currents in winter", secret = "Unpublished soundings";
 const draft = "# Ferry\n\nThe tide turns here.\n\nKeep this paragraph.\n";
 const cited = `# Ferry\n\nThe tide turns here[^estuary].\n\nKeep this paragraph.\n\n## References\n\n[^estuary]: ${corrected}.`;
@@ -138,7 +139,7 @@ await walk(session, hand, "cite", ready, [
     await closed();
     await hand.picture("footnote");
     await hand.run(() => (window as any).app.workspace.activeLeaf.view.editor.focus());
-    await hand.key("z", "KeyZ", 90, 4);
+    await hand.key("z", "KeyZ", 90, MOD);
     await saved("Ferry.md", draft);
     await hand.picture("undo");
   }],

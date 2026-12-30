@@ -40,4 +40,19 @@
     font-size: var(--orbit-text) !important;
     font-weight: 400 !important;
   }
+
+  .orbit-comment-drawer .orbit-thread-foot-extra {
+    --orbit-here: var(--orbit-ink);
+  }
+
+  .orbit-comment-drawer .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {
+    background: color-mix(in srgb, var(--orbit-ink) 11%, var(--orbit-ground));
+    color: var(--orbit-ink);
+  }
+
+  @media (hover: none) {
+    .orbit-comment-drawer .orbit-thread-entry-head > .orbit-thread-entry-actions {
+      display: none;
+    }
+  }
 }

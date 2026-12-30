@@ -161,6 +161,8 @@ Returns the current review state, round, reason, any competing decision and vers
 | `turn` | `array<string (<= 80)> (<= 50)` | Yes | Whose turn it is |
 | `enough` | `enum: one \| every` | Yes | — |
 | `due` | `date \| null` | Yes | — |
+| `rule` | `enum: legacy-single-verdict \| flat-one \| flat-every \| seats-v1` | Yes | Which rule judges this review; an old record is the earlier single verdict |
+| `seats` | `array<object> (<= 20)` | Yes | Who fills each seat, and whom it waits for |
 | `can` | `array<enum (8)> (<= 8)` | Yes | What the caller may do now |
 | `seen` | `boolean` | No | The caller has had this version on this screen; without it nobody knows |
 | `answered` | `string (<= 64) \| null` | Yes | The version that the caller answered last; null when he hasn’t answered, or nobody knows for which one |
@@ -537,6 +539,7 @@ Opens a small dialog to choose who reviews the note, by when and how many have t
 | `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it (required in a team and never the round’s asker) |
 | `enough` | `enum: one \| every` | No | — |
 | `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
+| `seats` | `array<object> (<= 20)` | No | Sign-off seats: for each, how many people are needed and which members, group or maintainers may fill it |
 | `note` | `string (<= 2000)` | No | — |
 
 #### Answer
@@ -583,6 +586,7 @@ Places an approved note back into review for a new round. Only a person can do t
 | `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it (required in a team and never the round’s asker) |
 | `enough` | `enum: one \| every` | No | — |
 | `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
+| `seats` | `array<object> (<= 20)` | No | Sign-off seats: for each, how many people are needed and which members, group or maintainers may fill it |
 
 #### Answer
 
@@ -609,9 +613,13 @@ Places an approved note back into review for a new round. Only a person can do t
 | `on-its-way` | This note is still syncing. Try again in a moment. |
 | `past-due` | Choose today or a later date. |
 | `private` | A private note stays with you, so nobody else can review it. |
+| `seat-empty` | Each seat needs people, a group or the maintainers who may fill it. |
+| `seat-role` | Each seat needs a name. |
+| `seats-solo` | Seats are for team reviews. |
 | `self-review` | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
 | `too-loose` | Your team requires everybody’s approval. |
 | `too-many` | Ask fewer reviewers. |
+| `unknown-group` | This group cannot be found. |
 | `unknown-person` | This member can’t be found, or has left the team. |
 
 #### Example
@@ -754,6 +762,7 @@ Submits a note for review so it waits for you at the top of the page and in revi
 | `people` | `array<string (<= 80)> (<= 50)` | No | Which members should review it (required in a team and never the round’s asker) |
 | `enough` | `enum: one \| every` | No | — |
 | `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
+| `seats` | `array<object> (<= 20)` | No | Sign-off seats: for each, how many people are needed and which members, group or maintainers may fill it |
 | `note` | `string (<= 2000)` | No | Optional note on what changed |
 
 #### Answer
@@ -781,9 +790,13 @@ Submits a note for review so it waits for you at the top of the page and in revi
 | `on-its-way` | This note is still syncing. Try again in a moment. |
 | `past-due` | Choose today or a later date. |
 | `private` | A private note stays with you, so nobody else can review it. |
+| `seat-empty` | Each seat needs people, a group or the maintainers who may fill it. |
+| `seat-role` | Each seat needs a name. |
+| `seats-solo` | Seats are for team reviews. |
 | `self-review` | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
 | `too-loose` | Your team requires everybody’s approval. |
 | `too-many` | Ask fewer reviewers. |
+| `unknown-group` | This group cannot be found. |
 | `unknown-person` | This member can’t be found, or has left the team. |
 
 #### Example
@@ -817,6 +830,7 @@ Adds or takes off reviewers, changes the day or how many have to approve. Answer
 | `people` | `object` | No | — |
 | `enough` | `enum: one \| every` | No | — |
 | `due` | `date \| null` | No | The day by which it should be looked at; null takes the day away |
+| `seats` | `array<object> (<= 20)` | No | Sign-off seats: for each, how many people are needed and which members, group or maintainers may fill it |
 
 #### Answer
 
@@ -841,9 +855,13 @@ Adds or takes off reviewers, changes the day or how many have to approve. Answer
 | `not-yours` | Only whoever asked for the review, or a maintainer, can do that. |
 | `past-due` | Choose today or a later date. |
 | `private` | A private note stays with you, so nobody else can review it. |
+| `seat-empty` | Each seat needs people, a group or the maintainers who may fill it. |
+| `seat-role` | Each seat needs a name. |
+| `seats-solo` | Seats are for team reviews. |
 | `self-review` | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
 | `too-loose` | Your team requires everybody’s approval. |
 | `too-many` | Ask fewer reviewers. |
+| `unknown-group` | This group cannot be found. |
 | `unknown-person` | This member can’t be found, or has left the team. |
 
 #### Example

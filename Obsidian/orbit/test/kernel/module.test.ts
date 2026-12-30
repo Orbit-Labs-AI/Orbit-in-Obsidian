@@ -115,6 +115,27 @@ test("a part that ends the whole program while it starts stays off after the sec
   await world.finish(orbit.me.call(write, { text: "x" }));
 });
 
+test("a clean start is durable: a power cut after it cannot bring back its starting marker", async () => {
+  const world = new World(11), mac = new Device(world, [...modules, notesPart(async () => ({ default: works }))]);
+  const cut = (): void => {
+    const draw = world.random;
+    (world as { random: () => number }).random = () => 0;
+    mac.cut("power");
+    (world as { random: () => number }).random = draw;
+  };
+  for (let round = 0; round < 2; round++) {
+    const orbit = await mac.open();
+    await world.finish(orbit.part("notes").start());
+    strictEqual(orbit.part("notes").state, "running");
+    cut();
+  }
+  const orbit = await mac.open();
+  strictEqual(orbit.part("notes").state, "idle", "a module that started cleanly twice is not refused as ended while starting");
+  await world.finish(orbit.part("notes").start());
+  await world.finish(orbit.me.call(write, { text: "x" }));
+  strictEqual([...orbit.store.table(notes).all()].length, 1);
+});
+
 test("a guarding part is started again even after crashes while it was starting", async () => {
   const shield = contract({ id: "shield", fixed: true, guards: true, name: { en: "Shield", zh: "盾" } });
   const shieldPart: Module = { of: shield, load: async () => ({ default: implement(shield, () => ({ guard: { may: () => ({ yes: true }), sees: () => true } })) }) };

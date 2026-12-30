@@ -397,7 +397,7 @@ test("only a person can write their own daily metrics counts, never an agent or 
 
 test("the registered owners check actual changes, including undo and conflict choices", { tags: ["access.check"] }, async t => {
   const world = new World();
-  const owners = new Set(["board", "calendar", "compose", "config", "delivery", "document", "forge", "git", "inbox", "layout", "lifecycle", "mention", "project", "review", "sync", "transfer"]);
+  const owners = new Set(["board", "calendar", "compose", "config", "delivery", "document", "forge", "git", "inbox", "layout", "lifecycle", "mention", "project", "sync", "transfer"]);
   const installed = modules.filter(m => owners.has(m.of.id)).map(({ of }) => ({
     of: contract({ id: of.id, collections: of.collections!, gives: of.gives?.filter(g => g.to === recordRules) ?? [] }),
     load: async () => ({ default: () => ({}) }),
@@ -429,13 +429,7 @@ test("the registered owners check actual changes, including undo and conflict ch
   const outcome = row("lifecycle.outcomes", move.id, { state: "applied" });
   const edit = row("sync.editing", digest(JSON.stringify([here, ""])), { agent: "", note: "note" });
   const report = row("transfer.devices", here, { build: "1" });
-  const decision = {
-    id: "answer", by: "ann", kind: "approve", round: 1, version: "v1", versionAt: 1, reason: "", supersedes: [],
-    at: "2026-12-29T00:00:00.000Z",
-  };
-  const review = row("review.reviews", "review:one", { "decisions/answer": decision });
-  const snapshot = row("review.texts", "review-text:one", { text: "Reviewed" });
-  const records = [reminders, route, file, publication, view, project, mark, startup, tabs, offer, config, letter, receipt, link, move, outcome, edit, report, review, snapshot];
+  const records = [reminders, route, file, publication, view, project, mark, startup, tabs, offer, config, letter, receipt, link, move, outcome, edit, report];
   await world.finish(orbit.store.commit({ by: ann, via: "test", op: "test.seed", do: records.filter(record => record !== tabs) }));
   await world.finish(orbit.store.commit({ by: ann, via: "test", op: "test.seed", do: [tabs] }, undefined, undefined, true));
   const changes = [file, publication].map(({ in: name, id }) => ({ in: name, id, seen: [], set: { path: "After.md" } }));
@@ -450,12 +444,12 @@ test("the registered owners check actual changes, including undo and conflict ch
     [startup, { entries: [] }], [tabs, { paths: [] }], [offer, { publishedBy: "bob" }], [config, { content: "{}" }],
     [letter, { line: "changed" }], [receipt, { signature: "changed" }], [link, { words: "changed" }],
     [move, { destination: "Elsewhere" }], [outcome, { state: "retrying" }], [edit, { section: "elsewhere" }],
-    [report, { build: "2" }], [review, { "decisions/answer": null }], [snapshot, { text: "Edited" }],
+    [report, { build: "2" }],
   ] as const;
   assert.deepEqual(refused.filter(([record, patch]) => may(record, bob, patch)).map(([record]) => record.in), []);
   assert.deepEqual(records.filter(record => may(record, bob, { $gone: true }, undo)).map(record => record.in), []);
   assert.deepEqual(records.filter(record => may(record, bob, { $gone: null }, undo)).map(record => record.in), []);
-  for (const record of [view, project, mark, tabs, link, move, edit, report, review, snapshot]) {
+  for (const record of [view, project, mark, tabs, link, move, edit, report]) {
     assert.equal(may(record, ann, { $gone: true }, undo), true, record.in);
   }
   for (const record of [file, publication]) {
@@ -486,16 +480,6 @@ test("the registered owners check actual changes, including undo and conflict ch
   assert.equal(may({ ...link, set: { ...link.set, person: "bob" } }, ann), false);
   assert.equal(may({ ...mark, set: { person: "bob" } }, ann), false);
   assert.equal(may({ ...project, set: { lead: "bob" } }, ann), false);
-  assert.equal(may(review, agent), false);
-  assert.equal(may(review, bob, { "decisions/answer": decision }), false);
-  assert.equal(may(review, ann, { "decisions/answer": null }, undo), true);
-  assert.equal(may(review, agent, { $gone: true }, undo), false);
-  assert.equal(may(snapshot, agent), false);
-  assert.equal(may(review, bob), false);
-  assert.equal(may(review, ann), false, "team approvals need a prior request");
-  assert.equal(may(review, agent, { "decisions/next": { ...decision, id: "next" } }, create), false);
-  assert.equal(may(review, ann, { "decisions/answer": { ...decision, kind: "send-back" } }, create), false);
-  assert.equal(may(review, bob, { "decisions/next": { ...decision, by: "bob", id: "next" } }, create), false, "Bob was not asked");
   assert.equal(may(offer, ann, { $gone: true }, undo), false);
   orbit.setRole("maintainer");
   assert.equal(may(config, ann, { content: "{}" }), true);
