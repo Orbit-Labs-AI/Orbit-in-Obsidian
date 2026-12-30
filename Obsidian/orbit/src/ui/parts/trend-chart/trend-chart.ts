@@ -16,7 +16,7 @@ import {
   type ChartTone,
   type ValueFormat,
 } from "../../charts.ts";
-import { component, state } from "../../component.ts";
+import { component, state, type State } from "../../component.ts";
 import { s } from "../../schema.ts";
 import { inLanguage, type Words } from "../../words.ts";
 
@@ -67,6 +67,8 @@ export const TrendChart = component({
     loading: s.preset(s.flag(), false),
     frozen: s.preset(s.flag(), false),
     empty: s.optional(s.words()),
+    /** Whether the table stands there, where the sign for it is outside of the chart. */
+    table: s.optional(s.own<State<boolean>>()),
     onPick: s.optional(s.act<[index: number, point: TrendPoint]>()),
   },
   words: WORDS,
@@ -89,7 +91,7 @@ export const TrendChart = component({
     frozen: ["静态导出", "Static export"],
   },
 }, ui => {
-  const frame = chartFrame(ui, 520);
+  const frame = chartFrame(ui, 520, () => ui.props.value.table);
   const cursor = new ChartCursor();
   const highlight = state<string | null>(null);
 
@@ -225,7 +227,7 @@ export const TrendChart = component({
         ...hover(id),
       },
         createElement("i", { ...chartMark(ui.at("swatch", { tone, shape })), "aria-hidden": "true" }),
-        createElement("span", ui.at(`${part}-name`), inLanguage(name, lang)),
+        (legend || items.length > 1) && createElement("span", ui.at(`${part}-name`), inLanguage(name, lang)),
         createElement("strong", ui.at(`${part}-val`), fmtVal(value, legend), !legend && unit ? ` ${ui.say(unit)}` : ""));
     };
 
@@ -240,7 +242,7 @@ export const TrendChart = component({
     }, renderTable, () => [
       showLegendAbove && createElement("div", ui.at("legend"),
         ...endMeta.map(m => seriesLabel("legend", items[m.sIdx]!, m.value))),
-      !frozen && createElement("div", { ...ui.at("readout", { active: idx !== null }), "aria-live": "polite" },
+      !frozen && createElement("div", { ...ui.at("readout", { active: idx !== null }), style: { paddingInlineStart: `${padLeft}px` }, "aria-live": "polite" },
         focusPoint && createElement("span", ui.at("readout-date"),
           idx === null ? `${ui.say("latest")} · ${inLanguage(focusPoint.label, lang)}` : inLanguage(focusPoint.label, lang)),
         ...(focusPoint ? items.map(item => seriesLabel("readout", item, focusIdx !== null ? item.values[focusIdx] : null)) : [])),

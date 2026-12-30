@@ -1,13 +1,13 @@
 import { digest, type Key, type Words } from "../../kernel/index.ts";
 import {
   approvedBuilds, guardOldOperations, importApprovedBuilds, importMaintainers, importProtected, importSignerPin, importSigners,
-  maintainerRoster, protectedRules, signerPin, teamSigners,
+  maintainerRoster, protectedRules, teamSigners,
 } from "../../contracts/guard-team.ts";
 import type { OldKind } from "../../contracts/old-records.ts";
 import { TEAM_ROSTER_KEY } from "./authority.ts";
 import {
   parseLegacyAllowedSigners, parseLegacyPluginManifest, parseLegacyProtectionJson,
-  parseLegacySignersPin, parseLegacySyncJson,
+  parseLegacySyncJson,
 } from "./old-turn.ts";
 
 export const GUARD_PROTECTED_KEY = "rule:team" as Key<"rule">;
@@ -16,7 +16,6 @@ export const GUARD_SIGNER_PIN_KEY = "pin:device" as Key<"pin">;
 const SYNC_PATH_RE = /^tools\/obsidian\/sync\.json$/i;
 const PROTECTION_PATH_RE = /^tools\/obsidian\/protection\.json$/i;
 const SIGNERS_PATH_RE = /^tools\/obsidian\/allowed_signers$/i;
-const PIN_PATH_RE = /^(?:\.git\/orbit-sync\/|orbit-sync\/)?signers-pin\.json$/i;
 const COLLAB_PLUGINS_RE = /^tools\/obsidian\/collaboration-plugins\.json$/i;
 const TEAM_PLUGINS_RE = /^tools\/obsidian\/team-plugins\.json$/i;
 
@@ -36,16 +35,6 @@ function remarkWords(path: string, kind: "newer" | "damaged"): Words {
 
 function unread(path: string, words: string, is: "newer" | "damaged") {
   return { remark: { is, says: remarkWords(path, is), words, path }, unread: true } as const;
-}
-
-function pinRecord(place: string, text: string) {
-  const parsed = parseLegacySignersPin(text);
-  if (!parsed.ok) return unread(place, text, parsed.kind);
-  const { root, commit, fingerprints, how, at } = parsed.value;
-  return {
-    key: GUARD_SIGNER_PIN_KEY,
-    record: { from: FROM_DEV23, edition: "team", place, values: { root, commit, fingerprints, how, at } },
-  } as const;
 }
 
 export { importApprovedBuilds, importMaintainers, importProtected, importSignerPin, importSigners, guardOldOperations };
@@ -161,24 +150,6 @@ export const oldSignersKind: OldKind<typeof teamSigners> = {
   },
 };
 
-export const oldSignerPinKind: OldKind<typeof signerPin> = {
-  feature: "guard.maintainer-signatures",
-  writer: importSignerPin,
-  accepts: path => PIN_PATH_RE.test(path),
-  async *read(source) {
-    if (source.edition !== "team") return;
-    let sawFile = false;
-    for await (const file of source.files()) {
-      sawFile = true;
-      yield pinRecord(file.path, file.text);
-    }
-    if (!sawFile && source.device) {
-      const raw = await source.device.file("orbit-sync", "signers-pin.json");
-      if (raw !== null) yield pinRecord(".git/orbit-sync/signers-pin.json", raw);
-    }
-  },
-};
-
 export const oldApprovedBuildsKind: OldKind<typeof approvedBuilds> = {
   feature: "guard.unapproved-plugins",
   writer: importApprovedBuilds,
@@ -215,7 +186,6 @@ export const guardOldKinds: readonly OldKind[] = [
   oldMaintainersKind,
   oldProtectedKind,
   oldSignersKind,
-  oldSignerPinKind,
   oldApprovedBuildsKind,
 ];
 
@@ -223,7 +193,6 @@ export const guardOldKindGifts = {
   "guard.old": oldMaintainersKind,
   "guard.old-protected": oldProtectedKind,
   "guard.old-signers": oldSignersKind,
-  "guard.old-signer-pin": oldSignerPinKind,
   "guard.old-approved-builds": oldApprovedBuildsKind,
 } as const;
 

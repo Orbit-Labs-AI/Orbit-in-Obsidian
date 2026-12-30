@@ -2,9 +2,6 @@
 
 English | [简体中文](together.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 In a team vault, Orbit shows who is editing a note, names colleagues on conflict cards, tracks who owns each note, locks read-only notes when rules are enforced, and holds unauthorized edits on this device without losing your work. For personal sync and conflict basics, see [When two devices changed the same thing](two-versions.md) and [When something is wrong](trouble.md).
 
 ## See who is at work, and how soon you see it
@@ -39,6 +36,6 @@ Hovering a folder in the file list shows its inherited owners and duty on deskto
 
 From a read-only alert bar, **Who can edit**, or a held file on the sync page, press **Ask to edit** to create a linked task for the first named person in charge. If an open request already exists, Orbit opens it instead of creating a duplicate; if nobody is in charge, Orbit tells you so.
 
-On a computer using Git sync, edits against edit rules stay on this device under **Files for you to decide** on the sync page. Both ends of a restricted move or rename, along with any note that reused the old path, are held together as one group.
+On a computer using Git sync, outgoing edits against edit rules stay on this device under **Files for you to decide** on the sync page, and when **Enforce folder edit rules** is on, arriving edits against the commit-time rules are held there too without overwriting your local copy. Both ends of a restricted move or rename, along with any note that reused the old path, are held together as one group. Whoever looks after the place can press **Compare** on an arriving hold and choose **Take it back** or **Keep it** with one press.
 
 For each held file, press **Ask to edit** or **Use the other version** (which saves a copy of your local file on this device for 30 days first). When multiple permission holds appear on the page, you can request access together or press **Keep local copies and confirm** to take the other versions in batch; the batch stops at the first file whose version changed and reports how many were handled.

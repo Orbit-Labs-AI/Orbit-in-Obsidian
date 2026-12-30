@@ -109,7 +109,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
     const addTitleBtn = [...dlg.querySelectorAll<HTMLElement>("button")].find(b => b.innerText.trim() === "Add a title");
     const titleInputs = [...dlg.querySelectorAll<HTMLInputElement>("input")].filter(i => i.getClientRects().length > 0);
     return {
-      hasReadOnly: text.includes("Your agent reads this the next time it works and isn’t started by it."),
+      hasReadsLine: text.includes("Readers:"),
       accentCount: accentButtons.length,
       accentLabels: accentButtons.map(b => b.innerText.trim()),
       askBeforeFoot: Boolean(askSlot && foot && askSlot.nextElementSibling === foot),
@@ -117,7 +117,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
       visibleInputCount: titleInputs.length,
     };
   });
-  assert.equal(restCheck.hasReadOnly, true, "dialog must show plain read-only sentence");
+  assert.equal(restCheck.hasReadsLine, true, "dialog must show who-reads summary line");
   assert.equal(restCheck.accentCount, 1, `dialog must have exactly 1 filled accent button (Send), got ${JSON.stringify(restCheck.accentLabels)}`);
   assert.equal(restCheck.askBeforeFoot, true, "dialog must reserve empty [data-slot=ask] above Send footer for piece 6");
   assert.equal(restCheck.hasAddTitle, true, "empty title must stay behind Add a title at rest");
@@ -267,6 +267,14 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   await hand.press("close multi picker", "Done");
   await hand.until("recipient re-selected", () => document.querySelectorAll(".orbit-dialog .orbit-filter-chip").length === 1);
 
+  await hand.reach("leave agent as reader without waking it", () => {
+    return [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-slot='ask'] button")].find(b => b.innerText.includes("keep only the name"));
+  });
+  await hand.until("no model account ask-slot clears after leaving the agent out", () => {
+    const slot = document.querySelector<HTMLElement>(".orbit-dialog [data-slot='ask']");
+    return !slot || slot.innerText.trim() === "";
+  });
+
   await hand.reach("press Send after fixing recipient", () => document.querySelector(".orbit-dialog .orbit-composer-foot button.mod-cta"));
   await waitDialogClosed();
 
@@ -322,7 +330,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   await hand.press("open Write a message in zh", "写消息");
   await waitDialog();
   const zhCheck = await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText);
-  assert.ok(zhCheck.includes("你的 Agent 会在下次工作时读到这条消息，不会因此启动。"), "zh read-only sentence shown");
+  assert.ok(zhCheck.includes("读者："), "zh who-reads summary line shown");
   assert.ok(zhCheck.includes("添加标题"), "zh Add a title button shown");
   assert.ok(zhCheck.includes("发送"), "zh Send button shown");
   await checkNoColleagueWords(".orbit-dialog", "compose zh");

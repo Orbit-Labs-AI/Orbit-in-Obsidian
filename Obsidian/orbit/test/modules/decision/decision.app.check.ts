@@ -20,7 +20,7 @@ const call = (id: string, input: object) => hand.run(async (id, input) => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
   return (await orbit.me.call(orbit.named(id), input)).out;
 }, id, input);
-const area = ".orbit-dialog", choice = area + " [role=radio]", field = area + " .orbit-plain-field input";
+const area = ".orbit-dialog", choice = area + " [role=radio]", field = area + " .orbit-writing-field .cm-content";
 const size = async (width: number) => {
   await send("Emulation.setDeviceMetricsOverride", { width, height: width === 360 ? 790 : 940, deviceScaleFactor: 1, mobile: false });
   await new Promise(done => setTimeout(done, 220));
@@ -86,15 +86,24 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   assert.equal((await call("task.get", { task })).facts.ready, false);
   await hand.picture("question");
   const edit = say("编辑选项和优缺点", "Edit options and points");
+  const newOptionLabel = say("新选项，按回车添加", "New option, Enter to add");
   for (const text of [north, south]) {
     if (text === south) { await hand.press("what can be added", say("补充信息", "Add details")); await hand.press("edit options", edit); }
-    await into(`${area} input[placeholder="${say("新选项，按回车添加", "New option, Enter to add")}"]`);
+    await hand.until("new option field", (selector, label) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ").trim() === label), field, newOptionLabel);
+    const box = await hand.run((selector, label) => {
+      const el = [...document.querySelectorAll<HTMLElement>(selector)].find(el => el.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ").trim() === label)!;
+      el.scrollIntoView({ block: "center" });
+      const rect = el.getBoundingClientRect();
+      return { left: rect.left + Math.min(12, rect.width / 2), top: rect.top + rect.height / 2 };
+    }, field, newOptionLabel);
+    await hand.click(box.left, box.top);
+    await hand.until("new option focused", (selector, label) => { const el = document.activeElement as HTMLElement | null; return !!el?.matches(selector) && el.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ").trim() === label; }, field, newOptionLabel);
     await hand.type(text);
     await hand.key("Enter", "Enter", 13);
     if (text === north) {
       await hand.until("option " + text, (selector, text) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.includes(text)), choice, text);
     } else {
-      await hand.until("option " + text, (selector, text) => [...document.querySelectorAll<HTMLInputElement>(selector)].some(el => !el.hasAttribute("placeholder") && el.value === text), field, text);
+      await hand.until("option " + text, (selector, text) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.textContent === text), field, text);
     }
   }
   for (const [index, label, words] of [
@@ -102,17 +111,18 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
     [1, say("添加缺点", "Add a point against"), say("贵 11%", "Costs 11% more")],
   ] as const) {
     await hand.until(label, (selector, name, index) => {
-      const input = [...document.querySelectorAll<HTMLInputElement>(selector)].filter(el => document.getElementById(el.getAttribute("aria-labelledby")!)?.innerText.trim() === name)[index];
+      const input = [...document.querySelectorAll<HTMLElement>(selector)].filter(el => document.getElementById(el.getAttribute("aria-labelledby")!)?.textContent?.trim() === name)[index];
       if (!input) return false;
+      input.scrollIntoView({ block: "center" });
       input.focus();
       return input === document.activeElement;
     }, field, label, index);
     await hand.type(words);
     await hand.key("Enter", "Enter", 13);
-    await hand.until("saved point", (selector, text) => [...document.querySelectorAll<HTMLInputElement>(selector)].some(el => !el.hasAttribute("placeholder") && el.value === text), field, words);
+    await hand.until("saved point", (selector, text, forLabel, againstLabel) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.textContent === text && [forLabel, againstLabel].includes(el.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? "").join(" ").trim() ?? "")), field, words, say("优点", "For"), say("缺点", "Against"));
   }
   await hand.run(() => document.querySelector(".orbit-dialog .orbit-answers")?.scrollIntoView({ block: "center" }));
-  await hand.press("close editing", say("编辑完了", "Done editing"));
+  await hand.reach("close editing", label => [...document.querySelectorAll<HTMLElement>(".orbit-dialog button")].filter(one => one.getClientRects().length).find(one => one.innerText.trim() === label), say("编辑完了", "Done editing"));
   await hand.until("options stand as choices", (selector, expected) => {
     const items = [...document.querySelectorAll<HTMLElement>(selector)];
     return items.length === 3 && expected.every(text => items.some(el => el.innerText.includes(text)));

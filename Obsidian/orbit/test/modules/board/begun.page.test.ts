@@ -250,8 +250,8 @@ ${expandedText}`)
       strictEqual(afterText, targetProject.text, "project total done and overdue stay truthful even when hidden by filter")
     }))
 
-  test("in-place & narrow: default list row has at most two facts, 360px touch edits never overlap, card edits work, and narrow columns show one column with tabs", { timeout: 55_000, tags: ["board.in-place", "board.narrow", "board.menu"] }, async () => {
-    // 1. Narrow 360x740 touch: list facts below title, at most 2 default facts, >= 44px touch targets with zero vertical overlap, tap status works; columns shows 1 column + tabs
+  test("in-place & narrow: default list row has at most two facts, at 360px the row is what a finger presses and its menu holds the changes, card edits work, and narrow columns show one column with tabs", { timeout: 55_000, tags: ["board.in-place", "board.narrow", "board.menu"] }, async () => {
+    // 1. Narrow 360x740 touch: list facts below title, at most 2 default facts, the row of >= 44px takes the press, its menu changes the facts; columns shows 1 column + tabs
     await open({ data: "solo", view: { layout: "list" }, size: [360, 740, true] }, async (screen, keys) => {
       const check = await screen.run(() => {
         const rows = [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")]
@@ -266,13 +266,27 @@ ${expandedText}`)
           if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) overlap = true
         }
         const sideways = [...document.querySelectorAll<HTMLElement>(".orbit-page, .orbit-page-body, .orbit-list, body")].filter(el => el.scrollWidth > el.clientWidth + 1).length
-        return { factCount: Math.max(...rows.map(one => one.querySelectorAll(".orbit-list-fact").length)), factsBelowTitle: under.top >= words.bottom - 2, minHeight: Math.min(...targets.map(r => r.height)), overlap, sideways }
+        return { factCount: Math.max(...rows.map(one => one.querySelectorAll(".orbit-list-fact").length)), factsBelowTitle: under.top >= words.bottom - 2, minHeight: Math.min(...rows.map(one => one.getBoundingClientRect().height)), pressed: [...row.querySelectorAll<HTMLElement>(".orbit-editable-word")].some(one => { const at = one.getBoundingClientRect(); return one.contains(document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2)) }), overlap, sideways }
       })
       ok(check.factCount <= 2, `expected <= 2 facts in default list, got ${check.factCount}`)
       strictEqual(check.factsBelowTitle, true, "facts stand below title at 360px")
-      ok(check.minHeight >= 44, `touch target height ${check.minHeight} < 44`)
+      ok(check.minHeight >= 44, `row height ${check.minHeight} < 44`)
+      strictEqual(check.pressed, false, "a press on a fact is a press on the row")
       strictEqual(check.overlap, false, "editable words never overlap on 360px touch")
       strictEqual(check.sideways, 0, "no sideways scroll at 360px")
+
+      const changed = await screen.run(() => {
+        const row = [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.querySelector(".orbit-list-under .orbit-editable-word"))!
+        row.querySelector(".orbit-list-words")!.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, cancelable: true, pointerType: "touch" }))
+        return [...board.keys].find(([, key]) => key === row.dataset["id"])![0]
+      })
+      const before = await screen.run((id: string) => board.get(id).priority, changed)
+      await until(screen, "the menu of the row", () => document.querySelectorAll(".orbit-layer button").length > 3)
+      const offered = await screen.run(() => [...document.querySelectorAll(".orbit-layer button")].map(one => one.textContent!.trim()))
+      ok(offered.some(one => /state|status/i.test(one)) && offered.some(one => /date|due/i.test(one)) && offered.some(one => /priority/i.test(one)), offered.join(", "))
+      await press(screen, offered.find(one => /priority/i.test(one))!, ".orbit-layer")
+      await press(screen, before === "high" ? "Low" : "High", ".orbit-layer")
+      await until(screen, "the priority changed from the menu of the row", (id: string, prev: string) => board.get(id).priority !== prev, changed, before)
 
       // Switch to columns at 360x740: one column shown with tabs above it
       await screen.run(() => board.show({ view: { layout: "columns" } }))

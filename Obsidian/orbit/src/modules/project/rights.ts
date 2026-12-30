@@ -37,7 +37,7 @@ function allowed(row: Project, action: Action, roles: ReadonlySet<string>, delet
 
 export function projectPermission(context: Context, look: Look, row: Project, action: Action, deleted = false): May {
   const who = identities(context.workspace.kind, context.me, context.device);
-  const roles = rolesOf(row, look.wrote(projects, row.key, "lead"), look.by.person, who, localRights(context, look.by).maintains);
+  const roles = rolesOf(row, look.wrote(projects, row.key, "lead"), look.by.person, who, localRights(context, projectRights[action].agent === "asks" ? { person: look.by.person } : look.by).maintains);
   return allowed(row, action, roles, deleted);
 }
 
@@ -45,13 +45,13 @@ export function mayChangeProject(change: RecordChange<typeof projects>, by: Acto
   if (change.is === "create") {
     const { lead, folders, repositories, branches, targets } = change.set;
     if (lead && (by.solo || lead !== by.person)) return refused;
-    return !by.maintains && [folders, repositories, branches, targets].some(one => one && Object.keys(one).length) ? refused : { yes: true };
+    return !by.maintains && !by.proposes && [folders, repositories, branches, targets].some(one => one && Object.keys(one).length) ? refused : { yes: true };
   }
   const who = identities(by.solo ? "solo" : "team", by.person, by.device);
-  const roles = rolesOf(change.before, change.wrote("lead"), by.person, who, by.maintains);
   const action = change.is !== "change" ? change.is
     : change.field === "archived" ? change.new ? "archive" : "unarchive"
     : change.field === "lead" || change.field === "members" ? "people"
     : change.field === "folders" || change.field === "repositories" || change.field === "branches" || change.field === "targets" ? "connect" : "update";
+  const roles = rolesOf(change.before, change.wrote("lead"), by.person, who, by.maintains || !!by.proposes && projectRights[action].agent === "asks");
   return allowed(change.before, action, roles, change.is === "restore");
 }

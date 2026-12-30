@@ -49,6 +49,29 @@ export function offences(api: API, name: string, text: string): string[] {
   try { walk(lease.sourceFile, null); return [...found, ...free.filter(one => !used.has(one)).map(one => `${name}: needs no ${one}`)]; } finally { lease.dispose(); }
 }
 
+const COUNTS = new Set(["length", "size", "count", "total"]);
+/** A number before "&&" is drawn as "0" when there is nothing. */
+export function drawnCounts(api: API, name: string, text: string): string[] {
+  const lease = api.createSourceFile(name, text), found: string[] = [];
+  const last = (node: ts.Node): ts.Node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ? last(node.right) : ts.isParenthesizedExpression(node) ? last(node.expression) : node;
+  const walk = (node: ts.Node) => {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && ts.isCallExpression(node.right) && /(^|\.)(h|createElement)$/.test(node.right.expression.getText(lease.sourceFile))) {
+      const counted = last(node.left);
+      if (ts.isPropertyAccessExpression(counted) && COUNTS.has((counted.name as ts.Identifier).text)) found.push(`${name}: ${counted.getText(lease.sourceFile)}`);
+    }
+    node.forEachChild(child => { walk(child); return undefined; });
+  };
+  try { walk(lease.sourceFile); return found; } finally { lease.dispose(); }
+}
+
+test("no list that is empty is drawn as the number 0", () => {
+  const api = new API();
+  try {
+    assert.deepEqual([...list("src/ui/**/*.ts"), ...listModules("**/*.ts")].flatMap(file => drawnCounts(api, file, read(file))), []);
+    assert.deepEqual(drawnCounts(api, "wrong.ts", 'const a = [open && list?.length && h(Button, {}), !!list.length && h(Button, {}), all.total > 1 && createElement("p"), all.total && createElement("p")];'), ["wrong.ts: list?.length", "wrong.ts: all.total"]);
+  } finally { api.close(); }
+});
+
 test("no source of the interface or of a module takes a window by its bare name or starts what nobody ends", () => {
   const api = new API();
   try {

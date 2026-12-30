@@ -9,7 +9,7 @@
 | 模块 | `board` |
 | 依赖 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) |
 | 适用范围 | 可开关 |
-| 平台 | 37 全平台，4 有差异（[详情](platforms.zh-CN.md)） |
+| 平台 | 36 全平台，5 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 命令
 
@@ -17,7 +17,7 @@
 | --- | --- | --- | --- | --- |
 | `board.open` | 打开看板 | — | `board.open` | — |
 | `board.open-about-note` | 这篇笔记的任务 | — | `board.open` | 打开笔记时 |
-| `board.refresh` | 刷新看板 | — | `board.refresh` | — |
+| `board.refresh` | 立即获取 | — | `board.refresh` | — |
 
 ## 操作
 
@@ -419,13 +419,13 @@
 }
 ```
 
-### 刷新看板 (`board.refresh`)
+### 立即获取 (`board.refresh`)
 
-重新读取本地记录和笔记并更新当前看板视图，离线或关闭同步时同样可用。
+先同步一次，再重新读取这台设备的记录和笔记并更新看板；未开启同步或处于离线状态时，只重新读取这台设备上的记录和笔记。
 
 | 属性 | 值 |
 | --- | --- |
-| 类型 | 读取 |
+| 类型 | 外部操作 |
 | 权限 | 本人或 Agent |
 | 所属功能 | `board.refresh` |
 

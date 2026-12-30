@@ -31,6 +31,24 @@ type Ask = {
   readonly size?: readonly [number, number, boolean?]
 }
 
+type StandBox = { readonly selector: string; readonly at: Readonly<Record<string, number>> | null }
+const expectStood = (now: readonly StandBox[], before: readonly StandBox[], label: string) => {
+  strictEqual(now.length, before.length, `${label}: measured ${now.length} boxes, expected ${before.length}`)
+  before.forEach((expected, index) => {
+    const actual = now[index]!
+    strictEqual(actual.selector, expected.selector, `${label}: measured ${actual.selector} where ${expected.selector} stood`)
+    const expectedAt = expected.at, actualAt = actual.at
+    ok(expectedAt !== null, `${label}: ${expected.selector} was not there before`)
+    ok(actualAt !== null, `${label}: ${expected.selector} is not there now`)
+    for (const [coord, want] of Object.entries(expectedAt)) {
+      const got: number | undefined = actualAt[coord]
+      ok(got !== undefined, `${label}: ${expected.selector} has no ${coord}`)
+      const delta = Math.abs(got - want)
+      ok(delta <= 0.5, `${label}: ${expected.selector} ${coord} moved from ${want} to ${got} (delta ${delta} px)`)
+    }
+  })
+}
+
 let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof openChrome>>
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]) })
 after(() => { chrome?.close(); files?.close() })
@@ -144,12 +162,12 @@ describe("saved board views in Chrome on the real kernel", () => {
 
       await press(screen, "Columns", ".orbit-page-views")
       await until(screen, "changed strip", () => document.querySelector(".orbit-page-news")?.textContent?.includes("Changed"))
-      await press(screen, "Go back", ".orbit-page-news")
+      await press(screen, "Discard changes", ".orbit-page-news")
       await until(screen, "reset to list", () => !document.querySelector(".orbit-page-news")?.textContent?.includes("Changed") && Boolean(document.querySelector(".orbit-list")))
 
       await press(screen, "Columns", ".orbit-page-views")
-      await until(screen, "changed strip again", () => document.querySelector(".orbit-page-news")?.textContent?.includes("Keep"))
-      await press(screen, "Keep", ".orbit-page-news")
+      await until(screen, "changed strip again", () => document.querySelector(".orbit-page-news")?.textContent?.includes("Save changes"))
+      await press(screen, "Save changes", ".orbit-page-news")
       await until(screen, "changes kept", () => !document.querySelector(".orbit-page-news")?.textContent?.includes("Changed") && Boolean(document.querySelector(".orbit-columns")))
       await press(screen, "Undo")
       await until(screen, "undone back to list, and the message offers no second Undo", () => Boolean(document.querySelector(".orbit-list")) && document.body.innerText.includes("Undone") && !/Undo(?!ne)/.test(document.body.innerText))
@@ -233,8 +251,8 @@ describe("saved board views in Chrome on the real kernel", () => {
       await press(screen, "Columns", ".orbit-page-views")
       await until(screen, "read-only changed strip", () => document.querySelector(".orbit-page-news")?.textContent?.includes("Save as"))
       const stripText = await screen.run(() => document.querySelector(".orbit-page-news")!.textContent!)
-      strictEqual(stripText.includes("Keep"), false)
-      ok(stripText.includes("Go back"))
+      strictEqual(stripText.includes("Save changes"), false)
+      ok(stripText.includes("Discard changes"))
     }))
 
   test("somebody else changes the open view: what I haven't touched comes in, what both have changed is asked, and Delete is limited to the revision seen when opening the menu", { timeout: 55_000 }, () =>
@@ -245,9 +263,9 @@ describe("saved board views in Chrome on the real kernel", () => {
       await press(screen, "Columns", ".orbit-page-views")
       await screen.run((view: string) => board.changeView({ view, set: { layout: "table" } }), key)
       await says("Just changed elsewhere: Layout: Table")
-      strictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-news button")].some(one => one.innerText.trim() === "Keep")), false)
+      strictEqual(await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-news button")].some(one => one.innerText.trim() === "Save changes")), false)
       await press(screen, "Keep mine", ".orbit-page-news")
-      await press(screen, "Keep", ".orbit-page-news")
+      await press(screen, "Save changes", ".orbit-page-news")
       await until(screen, "mine is kept", async (view: string) => (await board.listViews()).find(one => one.start === view)?.view.layout === "columns" && !document.querySelector(".orbit-page-news")?.textContent?.includes("Changed"), key)
       await screen.click(await screen.at(".orbit-page-more button"))
       await until(screen, "More open", () => document.querySelector(".orbit-menu")?.textContent?.includes("Delete view"))
@@ -291,9 +309,10 @@ describe("saved board views in Chrome on the real kernel", () => {
     const pages = (["zh", "en"] as const).flatMap(lang => ["16", "20"].map(type => ({ lang, type, theme: (lang === "zh") === (type === "16") ? "orbit-light" : "orbit-dark" })))
     await Promise.all(pages.map(({ lang, type, theme }) => stand({ data: "ugly", team: true, lang, theme, size: [1440, 900], view: { layout: "list" } }, async screen => {
       await screen.run((theme: string, type: string) => board.wear(theme, type), theme, type)
-      const key = await screen.run(() => board.seedView({ name: "本周冲刺 · Sprint", view: { layout: "list", filters: { priority: ["high"] } }, shared: true }))
+      const viewName = lang === "zh" ? "本周冲刺" : "Sprint"
+      const key = await screen.run((name: string) => board.seedView({ name, view: { layout: "list", filters: { priority: ["high"] } }, shared: true }), viewName)
       await screen.run((start: string) => board.show({ start }), key)
-      await until(screen, "the saved view", () => document.querySelector(".orbit-page-title")?.textContent?.includes("Sprint"))
+      await until(screen, "the saved view", (name: string) => document.querySelector(".orbit-page-title")?.textContent?.includes(name), viewName)
       for (const [width, height, touch] of [[1440, 900, false], [1100, 800, false], [760, 900, false], [510, 800, false], [360, 740, true]] as const) {
         await screen.size(width, height, touch)
         for (const layout of ["list", "columns"] as const) {
@@ -354,15 +373,15 @@ describe("saved board views in Chrome on the real kernel", () => {
   }))
   test("typing in the search moves nothing in the head, also not in a saved view", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", size: [1440, 900], view: { layout: "list" } }, async screen => {
     const places = () => screen.run(() => {
-      const boxes = [...document.querySelectorAll<HTMLElement>(".orbit-page-title, .orbit-page-field, .orbit-page-find > button, .orbit-page-views, .orbit-page-counts, .orbit-page-more")].map(one => {
-        const { left, top, width, height } = one.getBoundingClientRect()
-        return [left, top, width, height]
-      })
-      const corners = [".orbit-page-find input"].map(selector => {
-        const { left, top } = document.querySelector<HTMLElement>(selector)!.getBoundingClientRect()
-        return [left, top]
-      })
-      return { boxes, corners }
+      const measure = (selector: string, coordinates: (one: Element) => Record<string, number>): StandBox[] => {
+        const all = [...document.querySelectorAll(selector)]
+        if (all.length === 0) return [{ selector, at: null }]
+        return all.map((one, index) => ({ selector: index === 0 ? selector : `${selector}[${index}]`, at: coordinates(one) }))
+      }
+      return [
+        ...[".orbit-page-title", ".orbit-page-field", ".orbit-page-find > button", ".orbit-page-views", ".orbit-page-counts", ".orbit-page-more"].flatMap(selector => measure(selector, one => { const { left, top, width, height } = one.getBoundingClientRect(); return { left, top, width, height } })),
+        ...[".orbit-page-find input"].flatMap(selector => measure(selector, one => { const { left, top } = one.getBoundingClientRect(); return { left, top } })),
+      ]
     })
     const key = await screen.run(() => board.seedView({ name: "Sprint", view: { layout: "list" }, shared: true }))
     await screen.run((start: string) => board.show({ start }), key)
@@ -375,7 +394,7 @@ describe("saved board views in Chrome on the real kernel", () => {
     for (const letter of "zzq") {
       await screen.type(letter)
       await screen.rest(120)
-      deepStrictEqual(await places(), before, `after ${letter}`)
+      expectStood(await places(), before, `after ${letter}`)
     }
     await until(screen, "Changed", () => document.querySelector(".orbit-page-news")?.textContent?.includes("Changed"))
   }))

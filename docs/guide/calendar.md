@@ -2,14 +2,11 @@
 
 English | [简体中文](calendar.zh-CN.md)
 
-> [!CAUTION]
-> This guide is awaiting human review.
-
 Run **Open the calendar** from the command palette to see tasks and decisions by date. Open an item to read it or use its menu to change the date.
 
 ## Open the calendar
 
-Switch between **Month** and **Week**. On a narrow screen, pick a day in the strip at the top to read its list. Open the extra count on a crowded day to see everything on it. Overdue items appear above the calendar. Expand the count below it to see tasks without a date.
+Switch between **Month** and **Week**. On a narrow screen, pick a day in the strip at the top to read its list. Open the extra count on a crowded day to see everything on it. Overdue items appear above the calendar. To see one project only, choose it beside **Overdue**, or on a phone in **More**. Expand the count below it to see tasks without a date.
 
 To add a task, press the date in the month grid. On a narrow screen, select the day first and then choose **New task**. Check the due date, write the title and [create the task](tasks.md).
 
@@ -33,6 +30,6 @@ When estimating how many working days you have, leave out days marked as holiday
 
 ## Take it to another calendar
 
-In the calendar menu, choose **Save the calendar as an .ics file**. Select **All dates** or **One project** and pick the project. Check the preview: the export looks from 30 days ago to 370 days ahead, not just at the visible week. Private items and tasks without a date stay out.
+In the calendar menu, choose **Save the calendar as an .ics file**. Select **All dates** or **One project** and pick the project. Check the preview: the export looks from 30 days ago to 370 days ahead, rather than only the visible week. Private items and tasks without a date stay out.
 
 Choose **Save as .ics…** or, on a phone or tablet, **Save to vault** and share the file from there. Import the file into your other calendar. Later changes in Orbit won’t update that copy.

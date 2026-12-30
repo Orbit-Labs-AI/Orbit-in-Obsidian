@@ -132,8 +132,7 @@ const start = async (first: boolean) => {
 };
 const stop = async (kill: boolean) => {
   runs = false;
-  if (kill) process.kill(session.host.pid, "SIGKILL");
-  const { gone, portClosed } = await session.quit();
+  const { gone, portClosed } = kill ? await session.crash() : await session.quit();
   assert.ok(gone && portClosed, "Obsidian did not end");
   if (await disk() !== kept.note) wrong.push("the note on disk changed while Obsidian closed");
   const folder = join(session.vault, "Orbit-Ob", "log"), files = (await readdir(folder, { recursive: true })).filter(name => name.endsWith(".jsonl")).sort(), acts = new Map<string, Record<string, unknown>>();
@@ -175,7 +174,6 @@ const openThread = async () => {
 };
 const unsent = (words: string) => until("the unsent reply is kept", async () => (await call("editor.list-drafts", { module: "comment" })).drafts.some((one: { preview: string }) => one.preview.includes(words)));
 const setting = async () => {
-  await hand.run(() => { (window as any).app.vault.setConfig("settingsPopoutWindow", false); });
   await command("orbit:config.open");
   await hand.until("the settings", shows, ".setting-item", "Writing and export");
   await hand.reach("the page on writing", words, ".vertical-tab-content", "Writing and export");

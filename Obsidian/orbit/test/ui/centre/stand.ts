@@ -83,7 +83,7 @@ export class Stand {
   async go({ open, there }: Place) {
     await this.clear();
     await open(this);
-    await this.hand.until("it stands", there => { const one = [...document.querySelectorAll<HTMLElement>(there)].at(-1); return one && one.getClientRects().length && !document.querySelector(".orbit-loading-state"); }, there);
+    await this.hand.until("it stands", there => { const one = [...document.querySelectorAll<HTMLElement>(there)].filter(one => one.getClientRects().length).at(-1); return Boolean(one) && !document.querySelector(".orbit-loading-state"); }, there);
     await this.rest();
   }
   /** Until three looks in a row find every part where it was. */

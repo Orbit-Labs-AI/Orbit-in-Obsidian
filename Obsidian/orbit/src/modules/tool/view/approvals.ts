@@ -85,10 +85,10 @@ export function drawApprovalsPart(seedOperations?: () => ReadonlyMap<string, Any
     const emit = () => {
       const lines: Line[] = [
         {
-          kind: "says",
+          kind: "row",
           id: "tool.approvals.default",
-          says: stay.workspace.kind === "team" ? DEFAULT_TEAM : DEFAULT_SOLO,
-          places: {},
+          name: { zh: "默认的询问规则", en: "When agents ask by default" },
+          what: stay.workspace.kind === "team" ? DEFAULT_TEAM : DEFAULT_SOLO,
         },
       ];
       for (const row of sortApprovals(rows)) {
@@ -96,7 +96,6 @@ export function drawApprovalsPart(seedOperations?: () => ReadonlyMap<string, Any
         lines.push({
           kind: "item",
           id: `tool.approval.${row.approval}`,
-          icon: row.decision.rule.kind === "ask" ? "shield-question" : "check",
           name: shown.name,
           beside: shown.beside,
           acts: [

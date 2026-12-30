@@ -77,6 +77,7 @@ export default implement(agentModule, async context => {
       "agent.swarm": drawSwarm(() => context.use(screens).host),
       "agent.counted": agentCounted(context),
       "agent.happened": agentHappened(context),
+      "agent.on-message": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
       "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
       "agent.here": { session: runs.session, askedByOwner: by => runs.askedByOwner(by) },
       "agent.answers-here": answers,

@@ -40,7 +40,7 @@ export default implement(messageModule, context => {
       async openMessages(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(messageBoard);
         if (!by.agent) { await open(); return { shown: "here" }; }
-        toast(ui.here, { key: "message.open", text: words.openOffer, action: { label: words.openAction, onPress: open }, lasting: true });
+        toast(ui.here, { key: "message.open", text: words.openOffer, action: { label: words.openAction, onPress: open }, lasting: true, arrives: true });
         return { shown: "offered" };
       },
     },

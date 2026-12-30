@@ -191,7 +191,12 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await hand.key("Enter", "Enter", 13);
     await said("The answer was taken back");
     await hand.until("the partial reply is gone", (surface: string) => !document.querySelector<HTMLElement>(surface)!.innerText.includes("Twice as much"), SURFACE);
-    assert.equal(await entries(), 1);
+    assert.equal(await entries(), 2);
+    await hand.until("the undone reply stays as a deleted entry with Restore", (surface: string) => {
+      const box = document.querySelector<HTMLElement>(surface);
+      const restore = box && [...box.querySelectorAll<HTMLElement>("button")].some(one => [one.innerText.trim(), one.textContent?.trim() ?? "", one.getAttribute("aria-label") ?? ""].some(words => words === "Restore" || words === "恢复"));
+      return !!box && /Comment deleted|评论已删除/.test(box.innerText) && !!restore;
+    }, SURFACE);
     await hand.picture("6-partial-undone");
   }],
   ["after Stop, a partial answer for a changed passage opens under What was written so far and goes with one press", async () => {
@@ -199,7 +204,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
       await hand.key("Escape", "Escape", 27);
       await hand.until("the page is closed", () => !document.querySelector(".orbit-dialog"));
     } else {
-      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .cm-scroller > .cm-content');
+      await hand.clickOn('.workspace-leaf-content[data-type="markdown"] .markdown-source-view .cm-sizer .cm-content');
       await hand.until("the margin card has closed", () => !document.querySelector(".orbit-margin-card[data-open] .orbit-composer"));
     }
     task = await taskPage();

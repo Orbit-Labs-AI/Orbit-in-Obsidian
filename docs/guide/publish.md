@@ -2,9 +2,6 @@
 
 English | [简体中文](publish.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 A pull request puts a file in a branch of a GitHub repository. An issue puts the text in the body of the issue. In either case, you can read what will leave the vault before you send it.
 
 ## Before you publish

@@ -19,9 +19,11 @@ export const Popover = component({
     head: s.preset(s.choice("shown", "heard"), "shown"),
     /** Said softly behind the title, such as which of several it is. */
     aside: s.optional(s.words()),
+    close: s.optional(s.words()),
     layer: s.own<Layer>(),
     /** Tab goes on past the last stop, out of the slip, which stays. */
     stays: s.preset(s.flag(), false),
+    quiet: s.preset(s.flag(), false),
     children: s.optional(s.slot()),
   },
   words: { close: ["关闭", "Close"] },
@@ -46,6 +48,7 @@ export const Popover = component({
     begun = true;
     layer.element.setAttribute("role", "dialog");
     layer.element.setAttribute("aria-labelledby", ui.id("title"));
+    if (ui.props.peek().quiet) return;
     const first = body.current.querySelector<HTMLElement>("[data-first]") ?? tabbable(body.current)[0], keyboard = first?.matches(WRITTEN_IN) && ui.host.hands.peek().keyboard === "screen";
     (keyboard ? layer.element : first ?? layer.element).focus({ preventScroll: true });
     if (first === doc.activeElement && first?.matches('input[data-first]:is([type="text"], [type="url"])')) (first as HTMLInputElement).select();
@@ -57,10 +60,10 @@ export const Popover = component({
     if (event.shiftKey) event.preventDefault();
     layer.close("closed");
   };
-  return ({ title, head, aside, children }) => createElement("div", { ...ui.at(undefined, { head }), ref: slip, onKeyDown: byKey, onFocusIn: (event: FocusEvent) => { focused = event.target as HTMLElement; } },
+  return ({ title, head, aside, close, children }) => createElement("div", { ...ui.at(undefined, { head }), ref: slip, onKeyDown: byKey, onFocusIn: (event: FocusEvent) => { focused = event.target as HTMLElement; } },
     createElement("h2", { ...ui.at("title"), id: ui.id("title"), hidden: head === "heard" }, ui.say(title), aside && createElement("span", ui.at("aside"), ui.say(aside))),
     createElement("div", { ...ui.at("body", { "slip-body": true }), ref: body }, children),
-    head === "shown" && createElement("div", ui.at("close"), createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") })));
+    head === "shown" && createElement("div", ui.at("close"), createElement(UnfoldingAction, { icon: "x", label: close ?? ui.words("close"), toward: "start", onPress: () => layer.close("closed") })));
 });
 
 type Hold = NonNullable<LayerOptions["holds"]>;
@@ -68,14 +71,16 @@ export type CloseSlip = (() => void) & { readonly hold?: (check: Hold) => () => 
 type Slip = Pick<LayerOptions, "side" | "align" | "onClose"> & {
   readonly title: Words; readonly head?: "shown" | "heard"; readonly draw: (close: CloseSlip) => Child;
   readonly aside?: () => Words | undefined;
+  readonly close?: Words | undefined;
   /** It speaks of the place beside it: a press elsewhere leaves it open, so that one can try that place. */
   readonly stays?: true;
+  readonly quiet?: true;
 };
 /** Where it opens: at what was pressed, or at a place that the program chose. */
 type At = Omit<From, "event"> & Partial<Pick<From, "event">>;
 
 /** What an action does that opens a popover. `draw` follows what it reads while the popover is open. */
-export function popover({ title, head, aside, draw, stays, ...where }: Slip) {
+export function popover({ title, head, aside, close, draw, stays, quiet, ...where }: Slip) {
   const open = ({ at, ground, life, spot }: At) => {
     let holds: Hold | undefined;
     const hold = (check: Hold) => {
@@ -83,9 +88,9 @@ export function popover({ title, head, aside, draw, stays, ...where }: Slip) {
       return () => { if (holds === check) holds = undefined; };
     };
     return openLayer(ground, life, {
-      ...where, kind: "popover", anchor: at, spot, ...(stays && { stays }),
+      ...where, kind: "popover", anchor: at, spot, ...(stays && { stays }), ...(quiet && { quiet }),
       holds: (go, reason, event) => holds?.(go, reason, event) ?? (stays === true && reason === "outside"),
-      draw: layer => createElement(Popover, { title, head, aside: aside?.(), layer, stays }, draw(Object.assign(() => layer.close(), { hold }))),
+      draw: layer => createElement(Popover, { title, head, aside: aside?.(), close, layer, stays, quiet }, draw(Object.assign(() => layer.close(), { hold }))),
     });
   };
   return Object.assign(open, { opens: "dialog" } as const);

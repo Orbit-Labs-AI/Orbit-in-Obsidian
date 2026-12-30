@@ -3,8 +3,9 @@ import type {
   ElectronPrintOptions, ExportNoteRef, ExportRenderLifetime, MobilePdfBackend, PdfDesktopBackend,
   PdfRenderHost, PdfPrintOptions, PdfSettings, PrintSurfaceHandle, PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
-import { ExportSources } from "../prepare-word.ts";
+import { ExportSources, mergeOmissions } from "../prepare-word.ts";
 import { noteLanguage } from "../note.ts";
+import { describeOmission, OmissionLog, type ExportOmission } from "../note/omissions.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
@@ -12,7 +13,7 @@ import {
   num, parsePageRange, sheetCss, type PageGeometry,
 } from "./layout.ts";
 import { buildPageRuleCss, fitWideContent, makeEl, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
-import { applyPageLinks, checkEmbeds, renderEmbeddedLinkPreviews, resolvePageLinks, type EmbeddedLinkTarget, type PageLink, type RenderedDocEntry } from "./links.ts";
+import { applyPageLinks, checkEmbeds, cleanPdfMarkdown, cleanRenderedDom, renderEmbeddedLinkPreviews, resolvePageLinks, type EmbeddedLinkTarget, type PageLink, type RenderedDocEntry } from "./links.ts";
 import { repairPdfBytes } from "./repair.ts";
 import { MAX_PAGE_MM, clamp } from "./settings.ts";
 
@@ -58,6 +59,8 @@ const rp = (node: HTMLElement, prop: string): void => {
 export class PrintDocument {
   readonly host: PdfEngineHost;
   readonly #sources: ExportSources;
+  readonly #omissions = new OmissionLog();
+  private linkOmissionTotal = 0;
   readonly checkSources: () => void;
   readonly files: readonly ExportNoteRef[];
   readonly pages: readonly RenderedPageInput[] | null;
@@ -330,15 +333,26 @@ export class PrintDocument {
     this.docs.push(entry);
   }
 
+  get omissions(): readonly ExportOmission[] {
+    const hiddenLinks = this.links.filter(link => link.path && !link.fragment && !this.#sources.canInclude(link.path)).length;
+    const extra: ExportOmission[] = [];
+    if (this.linkOmissionTotal) extra.push(describeOmission("vault-link", this.linkOmissionTotal, []));
+    if (hiddenLinks) extra.push(describeOmission("vault-link", hiddenLinks, []));
+    return mergeOmissions([this.#omissions.list(), extra]);
+  }
+
   private async renderFile(file: ExportNoteRef, idx: number): Promise<void> {
-    const md = await this.#sources.read(file);
-    await checkEmbeds(md, file.path, this.host, this.#sources);
+    const md = await this.#sources.readRoot(file);
+    await checkEmbeds(md, file.path, this.host, this.#sources, this.#omissions);
     if (this.dead()) return;
+    const clean = cleanPdfMarkdown(md, file.path, this.host, this.#sources);
+    this.linkOmissionTotal += clean.linkOmissions;
     const fm = this.host.parseFrontmatter(md);
     const entry = this.createDocContainer(file, idx, undefined, fm);
     const prev = new Set<ChildNode>(Array.from(entry.sz.childNodes));
     entry.el.lang = noteLanguage(md, fm?.["language"] ?? fm?.["lang"]);
-    await this.host.renderMarkdown(md, entry.sz, file.path, this.lifetime);
+    await this.host.renderMarkdown(clean.text, entry.sz, file.path, this.lifetime);
+    cleanRenderedDom(entry.sz, file.path, this.host, this.#sources, this.#omissions);
     if (this.dead()) return;
     this.wrapRenderedChildren(entry.sz, prev);
     this.docs.push(entry);
@@ -531,11 +545,11 @@ export class PrintDocument {
     }
 
     this.patches = applyCjkFonts(win, root, this.optS, settings.cjkFont, this.host.isMacOS, this.patches);
-    if (settings.internalLinks !== "plain") for (const path of this.vaultLinkPaths(false)) this.#sources.include(path);
+    if (settings.internalLinks !== "plain") for (const path of this.vaultLinkPaths(false)) if (this.#sources.canInclude(path)) this.#sources.include(path);
     await this.syncEmbeddedLinks(settings.internalLinks === "embed");
     this.checkSources();
     if (this.dead()) return;
-    applyPageLinks(this.links, settings.internalLinks, this.host.getVaultName(), this.embeddedTargets);
+    applyPageLinks(this.links, settings.internalLinks, this.host.getVaultName(), this.embeddedTargets, path => this.#sources.canInclude(path));
 
     const geom = computeGeometry(settings, this.noteW);
     const targetWidth = Math.max(100, Math.round(geom.layoutWidth));

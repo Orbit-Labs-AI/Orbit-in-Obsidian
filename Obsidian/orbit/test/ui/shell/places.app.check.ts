@@ -28,7 +28,8 @@ const now = async () => {
     const current = buttons.filter(one => one.getAttribute("aria-current") === "page").map(one => one.dataset.line!.slice(7));
     const content = (window as any).app.workspace.activeLeaf.view.contentEl as HTMLElement;
     const { view } = (window as any).app.workspace.activeLeaf, tools = [...content.querySelectorAll<HTMLElement>('.orbit-page-tool[data-tool^="places."]')];
-    return { line: [...buttons.map(one => one.dataset.line!), ...tools.map(one => one.dataset.tool!)].map(one => one.split(".")[1]!), here: current[0] ?? (buttons.length ? view.getViewType().replace("orbit-", "") : null), current, stops: content.querySelectorAll(".orbit-page-title button:not([tabindex='-1'])").length };
+    const turns = Boolean(document.querySelector(".orbit-menu-section[data-places]"));
+    return { line: [...buttons.map(one => one.dataset.line!), ...tools.map(one => one.dataset.tool!)].map(one => one.split(".")[1]!), here: current[0] ?? (turns && buttons.length ? view.getViewType().replace("orbit-", "") : null), current, stops: content.querySelectorAll(".orbit-page-title button:not([tabindex='-1'])").length };
   });
   await hand.key("Escape", "Escape", 27);
   await hand.until("the menu closes", () => !document.querySelector(".orbit-menu"));
@@ -205,6 +206,7 @@ if (scenario === "real") {
     await find("kept");
     await turn("sheets", false);
     await hand.until("it is off", shows, "Sheets is switched off.");
+    assert.ok(await hand.run(() => [...(window as any).app.workspace.activeLeaf.view.contentEl.querySelectorAll("button")].some(b => b.innerText.trim() === "Switch on")), "off page offers Switch on");
     const { line, here, stops } = await now();
     assert.deepEqual([line.includes("sheets"), here, stops], [false, null, 1]);
     await hand.picture("off");
@@ -226,7 +228,7 @@ if (scenario === "real") {
     assert.equal(await hand.run(() => (window as any).app.workspace.activeLeaf.getDisplayText()), "Orbit");
     await hand.press("the bar", "Orbit");
     await hand.until("the menu stands", () => document.querySelector(".orbit-menu-line"));
-    assert.equal(await hand.run(() => document.body.innerText.includes("Message board")), false);
+    assert.equal(await hand.run(() => Boolean(document.querySelector('.orbit-menu-line[data-line="places.talk.page"]'))), false);
     await hand.key("Escape", "Escape", 27);
     await hand.picture("neutral");
     await turn("helper", true);
@@ -242,6 +244,7 @@ if (scenario === "real") {
     assert.ok((await now()).current.includes("tray.page"));
     await hand.run(() => { (window as any).app.workspace.rightSplit.collapse(); });
     await hand.until("the side closes", () => (window as any).app.workspace.rightSplit.collapsed);
+    await still(200);
     assert.ok(!(await now()).current.includes("tray.page"));
     await go("tray.page");
     await hand.until("one press opens it again", () => !(window as any).app.workspace.rightSplit.collapsed);
@@ -281,7 +284,7 @@ if (scenario === "real") {
   step("the keyboard follows the title to another page and on to the Inbox", async () => {
     await command("orbit:sheets.open");
     await comes("sheets.page");
-    await hand.run(() => { (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-more button").focus(); });
+    await hand.run(() => { (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-find input").focus(); });
     await hand.key("Tab", "Tab", 9, 8);
     for (const id of ["decision.list", "sheets.page"]) {
       await hand.until("the title has focus", () => !!document.activeElement?.closest(".orbit-page-title"));
@@ -318,10 +321,22 @@ if (scenario === "real") {
       await comes(place);
       await still(350);
       const wrong = await hand.run(() => {
-        const row = (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-top") as HTMLElement;
-        const all = [...row.querySelectorAll(".orbit-page-title, .orbit-page-views, .orbit-page-actions")].map(one => one.getBoundingClientRect()).filter(rect => rect.width);
-        const edge = row.getBoundingClientRect();
-        return all.some((one, at) => one.right > edge.right + 0.5 || all[at + 1] && (all[at + 1]!.left < one.right - 0.5 || all[at + 1]!.top >= one.bottom));
+        const top = (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-page-top") as HTMLElement;
+        const edge = top.getBoundingClientRect();
+        const lines = [...top.children].filter((child): child is HTMLElement => child instanceof HTMLElement && child.getBoundingClientRect().height > 0);
+        if (lines.length > 2) return `lines:${lines.length}`;
+        const oneLine = (row: HTMLElement, selector: string) => {
+          const all = [...row.querySelectorAll(selector)].map(one => one.getBoundingClientRect()).filter(rect => rect.width);
+          return all.some((one, at) => one.right > edge.right + 0.5 || one.left < edge.left - 0.5 || all[at + 1] && (all[at + 1]!.left < one.right - 0.5 || all[at + 1]!.top >= one.bottom));
+        };
+        const bar = top.querySelector<HTMLElement>(".orbit-page-bar")!;
+        if (oneLine(bar, ".orbit-page-title, .orbit-page-actions")) return "bar";
+        const second = top.querySelector<HTMLElement>(".orbit-page-second");
+        if (second && second.getBoundingClientRect().height > 0) {
+          if (second.getBoundingClientRect().top < bar.getBoundingClientRect().bottom - 0.5) return "overlap";
+          if (oneLine(second, ".orbit-page-views, .orbit-page-counts")) return "second";
+        }
+        return false;
       });
       assert.equal(wrong, false, `${width}, ${place}`);
       await hand.picture(`${language}-${width}-${place.split(".")[0]}`);
@@ -353,7 +368,7 @@ if (scenario === "real") {
       });
     };
     const tap = async ({ x, y }: { x: number; y: number }) => { await session.host.cdp!.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }); await session.host.cdp!.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }); };
-    const drawer = (open: boolean) => hand.until(open ? "the drawer is open" : "the drawer is closed", open => (window as any).app.workspace.rightSplit.collapsed !== open, open);
+    const drawer = (open: boolean) => hand.until(open ? "the drawer is open" : "the drawer is closed", open => (window as any).app.workspace.rightSplit.collapsed !== open && (open || !document.querySelector(".workspace-drawer-backdrop")), open);
     await tap(await tray());
     await drawer(true);
     await still(400);

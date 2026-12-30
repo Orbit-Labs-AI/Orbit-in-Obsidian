@@ -21,7 +21,7 @@ const pages: readonly Line[] = ([["calendar-days", "日历", "Calendar"], ["scal
 export const titleLines: readonly Line[] = [
   { id: "view.today", icon: "sun", label: ["今天", "Today"], section: "open", onPress: nothing },
   { id: "view.all", icon: "layers", label: ["全部任务", "All tasks"], section: "open", current: true, onPress: nothing },
-  { id: "view.agents", icon: "orbit-agent", label: ["交给了 Agent", "With my agents"], section: "open", onPress: nothing },
+  { id: "view.agents", icon: "orbit-agent", label: ["交给了我的 Agent", "With my agents"], section: "open", onPress: nothing },
   { id: "view.week", icon: "bookmark", label: ["本周待办", "This week"], note: ["仅自己可见", "Only for me"], section: "open", onPress: nothing },
   { id: "kind.review", icon: "file-check", label: ["审阅", "Reviews"], section: "change", onPress: nothing },
   { id: "at.birds", icon: "folder", label: asWritten("崇明东滩候鸟图鉴"), note: ["5 项未完成，1 项逾期", "5 open, 1 overdue"], section: "belongs", onPress: nothing },

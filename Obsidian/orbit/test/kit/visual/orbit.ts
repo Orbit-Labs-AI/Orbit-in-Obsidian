@@ -12,8 +12,12 @@ export function orbitFullTextOf(place: Element): string | null {
     const sub = belongs?.textContent ?? "";
     return sub ? `${main} ${sub}` : main;
   }
-  const listed = place.closest(".orbit-list-words, .orbit-list-after, .orbit-list-fact, .orbit-thread-passage-text");
+  const listed = place.closest(".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-fact, .orbit-list-heading, .orbit-list-counts, .orbit-thread-passage-text");
   if (listed) return listed.textContent;
+  const schedule = place.closest(".orbit-schedule-chip-title, .orbit-schedule-span-title, .orbit-schedule-bar-title, .orbit-schedule-tree-text");
+  if (schedule) return schedule.textContent;
+  const margin = place.closest(".orbit-margin-brief");
+  if (margin) return margin.textContent;
   const treeCell = place.closest(".orbit-tree-table-cell, .orbit-tree-table-name");
   if (treeCell) {
     return (treeCell.querySelector(".orbit-tree-table-words") ?? treeCell).textContent;

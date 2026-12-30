@@ -162,12 +162,12 @@ test("a part answers with the model and the effort the person confirmed for the 
     assert.equal(one.input.level, "low", "no part goes to an effort the person did not confirm");
   }
   const program = await driverOf(lab), worker = program.participants!(req.ask).get(BUILT_IN)!, plain = program.participants!(lab.request().ask).get(BUILT_IN)!;
-  assert.equal(worker.permits({ ...part("one"), model: ARGON }), true);
-  assert.equal(worker.permits({ ...part("one"), thinking: "low" }), true);
-  assert.equal(worker.permits({ ...part("one"), model: base.model }), false, "the model of the device is not the confirmed one");
-  assert.equal(worker.permits({ ...part("one"), thinking: "high" }), false);
-  assert.equal(plain.permits({ ...part("one"), model: ARGON }), false, "without a confirmed model a part names none");
-  assert.equal(plain.permits(part("one")), true);
+  assert.equal(worker.permits({ ...part("one"), model: ARGON }, { shared: false }), true);
+  assert.equal(worker.permits({ ...part("one"), thinking: "low" }, { shared: false }), true);
+  assert.equal(worker.permits({ ...part("one"), model: base.model }, { shared: false }), false, "the model of the device is not the confirmed one");
+  assert.equal(worker.permits({ ...part("one"), thinking: "high" }, { shared: false }), false);
+  assert.equal(plain.permits({ ...part("one"), model: ARGON }, { shared: false }), false, "without a confirmed model a part names none");
+  assert.equal(plain.permits(part("one"), { shared: false }), true);
 });
 
 test("a part goes to the model, the effort and the seal the person confirmed, whatever the device offers now", { tags: ["agent.swarm", "alphaino.program"] }, async t => {
@@ -493,11 +493,11 @@ test("the production worker keeps the limits of the swarm and the boundaries of 
   assert.deepEqual([...own.keys()], [BUILT_IN]);
   const worker = own.get(BUILT_IN)!;
   assert.equal(worker.owner, "ada");
-  assert.equal(worker.permits(part("one")), true);
-  assert.equal(worker.permits({ ...part("one"), agent: "claude" }), false);
-  assert.equal(worker.permits({ ...part("one"), prompt: "   " }), false);
-  assert.equal(worker.permits({ ...part("one"), title: "" }), false);
-  assert.equal(worker.permits({ ...part("one"), prompt: "Count\u0000 the buoys" }), false);
+  assert.equal(worker.permits(part("one"), { shared: false }), true);
+  assert.equal(worker.permits({ ...part("one"), agent: "claude" }, { shared: false }), false);
+  assert.equal(worker.permits({ ...part("one"), prompt: "   " }, { shared: false }), false);
+  assert.equal(worker.permits({ ...part("one"), title: "" }, { shared: false }), false);
+  assert.equal(worker.permits({ ...part("one"), prompt: "Count\u0000 the buoys" }, { shared: false }), false);
   assert.equal(program.participants!(lab.request({ asker: "lin" }).ask).size, 0, "nobody else gets a part of this device");
   assert.equal(program.participants!(lab.request({ to: [{ agent: { person: "lin", agent: BUILT_IN }, wish: null }] }).ask).size, 0);
 });

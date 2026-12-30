@@ -7,7 +7,14 @@ import { lowerJsonFile, lowersRatchets } from "./ratchet.mjs";
 
 export const repoPath = file => absolutePath(`../${file}`);
 export const read = file => readFileSync(repoPath(file), "utf8");
+export const RETIRED_PLUGIN_FOLDERS = Object.freeze([
+  "diagrams", "orbit-board", "orbit-collab-core", "orbit-comments", "orbit-core",
+  "orbit-decisions", "orbit-identity", "orbit-notify", "orbit-personal",
+  "orbit-projects", "orbit-sync", "orbit-testkit", "split-explorer", "tweet-card",
+]);
+export const isRetiredPluginDoc = file => RETIRED_PLUGIN_FOLDERS.some(folder => file.startsWith(`Obsidian/${folder}/`));
 const ignored = new Set(["docs/archive", "Obsidian/orbit-personal", "Obsidian/orbit/skills/obsidian-skills"]);
+export const PROVENANCE_LEDGER_DOCS = new Set(["docs/provenance.md", "docs/provenance.zh-CN.md"]);
 
 function filesIn(directory) {
   const files = [];
@@ -22,6 +29,15 @@ function filesIn(directory) {
 }
 
 export const repoFiles = filesIn("").sort();
+export const archiveFiles = (function archiveFilesIn(directory) {
+  const files = [];
+  for (const entry of readdirSync(repoPath(directory), { withFileTypes: true })) {
+    const file = `${directory}/${entry.name}`;
+    if (entry.isFile()) files.push(file);
+    else if (entry.isDirectory()) files.push(...archiveFilesIn(file));
+  }
+  return files;
+})("docs/archive").sort();
 export const pages = repoFiles.filter(file => file.endsWith(".md"));
 export const documents = pages.filter(file => !/(?:^|\/)CHANGELOG(?:[.-]|$)/i.test(file));
 export { anchors, blocks, boldSites, codeOf, inlineCode, isChinese, markdown, pairOf, pairSites } from "../../../orbit/scripts/docs/pairs.ts";

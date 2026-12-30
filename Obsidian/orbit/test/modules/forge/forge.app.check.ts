@@ -142,7 +142,6 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 840, deviceScaleFactor: 1, mobile: false });
   await hand.run(async () => {
     const { app } = window as any;
-    app.vault.setConfig("settingsPopoutWindow", false);
     const { orbit } = app.plugins.plugins.orbit.running;
     await orbit.me.call(orbit.named("config.open"), { page: "github" });
   });

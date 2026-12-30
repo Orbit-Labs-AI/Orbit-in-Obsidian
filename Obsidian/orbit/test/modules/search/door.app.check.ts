@@ -43,7 +43,7 @@ if (phone) {
       await touch.keyboard(336);
       await touch.visible("field above keyboard", input);
       await touch.keyboard(0);
-      await touch.tap(".orbit-search .orbit-page-find > button");
+      await touch.tap(".orbit-search .orbit-page-body");
       await touch.until("search header restored", () => !document.querySelector(".orbit-search .orbit-page-top[data-finding]"));
       await touch.target("filter menu trigger", ".orbit-search .orbit-page-more button");
       await touch.tap(".orbit-search .orbit-page-more button");

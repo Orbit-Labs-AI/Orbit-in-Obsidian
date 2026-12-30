@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  collection, contract, each, implement, key, list, maybe, operation, Orbit, privateFile, shape, text, whole, writes,
+  collection, contract, each, flag, implement, key, list, maybe, operation, Orbit, privateFile, setting, shape, text, updateSettings, whole, writes,
   type Act, type Host, type Module, type Revision,
 } from "../../../src/kernel/index.ts";
 import { readLine } from "../../../src/kernel/store/act.ts";
@@ -506,5 +506,101 @@ test("private attachment cleanup removes exclusive files, keeps live-referenced 
     assert.ok(await orbit.store.getPrivateFile(blockedFile));
   } finally {
     await orbit.close();
+  }
+});
+
+test("folder carrier removes old files only when proven unconfigured and sync.git is off, waiting on unknown or damaged device settings", { tags: ["store.erase-private", "store.erase-status"] }, async () => {
+  const folderCarrier = (configured?: boolean | "unknown"): NonNullable<Host["carrier"]> => ({
+    kind: "folder",
+    ...(configured !== undefined && { configured }),
+    most: 5_000_000,
+    carries: () => ({ yes: true }),
+    arrived: () => "not-yet",
+    nudge() {},
+  });
+
+  const unknownHost = await open(220, { carrier: folderCarrier(undefined) });
+  try {
+    await seedMulti(unknownHost);
+    const done = await unknownHost.store.erase(planFor(unknownHost));
+    assert.equal(done.pendingRemovals, 1, "folder carrier without configured proof must wait");
+    assert.ok(rawHas(unknownHost.disk, secret));
+  } finally {
+    await unknownHost.close();
+  }
+
+  const offHost = await open(221, { carrier: folderCarrier(false) });
+  try {
+    await seedMulti(offHost);
+    const done = await offHost.store.erase(planFor(offHost));
+    assert.equal(done.rewrittenFiles, 1);
+    assert.equal(done.pendingRemovals, 0, "unconfigured folder carrier removes old file after verification");
+    assert.ok(!rawHas(offHost.disk, secret));
+    assert.equal(offHost.task(siblingKey)?.title, siblingText);
+  } finally {
+    await offHost.close();
+  }
+
+  const syncFlag = setting({
+    id: "sync.git", feature: "sync.method-choice", type: flag(), normal: false, for: "device", level: "main", agent: "asks",
+    name: { en: "Git sync", zh: "Git 同步" }, what: { en: "Git sync", zh: "Git 同步" },
+  });
+  const syncMod: Module = {
+    of: contract({ id: "sync", name: { en: "Sync", zh: "同步" }, what: { en: "Sync", zh: "同步" }, settings: [syncFlag] }),
+    load: async () => ({ default: () => ({}) }),
+  };
+  const recMod: Module = {
+    of: contract({ id: "rec", name: { en: "Rec", zh: "记录" }, what: { en: "Rec", zh: "记录" }, collections: [tasks] }),
+    load: async () => ({ default: () => ({}) }),
+  };
+  const disk = new Disk(), local = new Disk(), clock = new Time(), pick = random(222);
+  const makeHost = (d: Disk, l: Disk): Host => ({
+    disk: d, local: l, clock, hash: async s => hash(s),
+    random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
+    carrier: folderCarrier(false),
+  });
+  const withGitOn = await Orbit.open(makeHost(disk, local), [syncMod, recMod], { workspace: { kind: "solo", name: "Vault" }, person: "ann" });
+  try {
+    await withGitOn.caughtUp();
+    await withGitOn.me.call(updateSettings, { for: "device", set: { "sync.git": true } });
+    await withGitOn.store.load(tasks);
+    const table = withGitOn.store.table(tasks);
+    await withGitOn.store.commit({
+      by: { person: "ann" }, via: "window", op: "tasks.create",
+      do: [
+        table.change(targetKey, { title: secret, status: "open" }, true),
+        table.change(siblingKey, { title: siblingText, status: "open" }, true),
+      ],
+    }, undefined, undefined, true);
+    const done = await withGitOn.store.erase({
+      scope: "private", by: { person: "ann" }, targets: [target],
+      revisions: new Map([[tasks.id + "/" + targetKey, table.revision(targetKey)]]),
+    });
+    assert.equal(done.pendingRemovals, 1, "sync.git=true must wait even with unconfigured folder carrier");
+    assert.ok(rawHas(disk, secret));
+  } finally {
+    await withGitOn.close();
+  }
+
+  const damagedLocal = new Disk();
+  damagedLocal.data.set("kernel/device.config.device-settings", "{broken json");
+  const damagedDisk = new Disk();
+  const damaged = await Orbit.open(makeHost(damagedDisk, damagedLocal), [syncMod, recMod], { workspace: { kind: "solo", name: "Vault" }, person: "ann" });
+  try {
+    await damaged.caughtUp();
+    await damaged.store.load(tasks);
+    const table = damaged.store.table(tasks);
+    await damaged.store.commit({
+      by: { person: "ann" }, via: "window", op: "tasks.create",
+      do: [table.change(targetKey, { title: secret, status: "open" }, true)],
+    }, undefined, undefined, true);
+    const done = await damaged.store.erase({
+      scope: "private", by: { person: "ann" }, targets: [target],
+      revisions: new Map([[tasks.id + "/" + targetKey, table.revision(targetKey)]]),
+    });
+    assert.equal(done.pendingRemovals, 1, "damaged device settings cannot prove Git is off and must wait");
+    assert.ok(rawHas(damagedDisk, secret));
+  } finally {
+    await damaged.close();
   }
 });

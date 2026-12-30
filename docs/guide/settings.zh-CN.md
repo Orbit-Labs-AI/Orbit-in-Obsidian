@@ -2,7 +2,7 @@
 
 [English](settings.md) | 简体中文
 
-在 Obsidian 设置里打开 Orbit in Obsidian，可以调整 Orbit 的行为、停用不需要的功能，并管理你的设备。每项设置都是一句通俗的话，点带下划线的词修改后会立即保存。
+在 Obsidian 设置里打开 Orbit in Obsidian，可以调整 Orbit 的行为、停用不需要的功能，并管理你的设备。每项设置都有名称和说明，右边是控件，修改后会立即保存。
 
 ## 说出问题，或者查找设置
 

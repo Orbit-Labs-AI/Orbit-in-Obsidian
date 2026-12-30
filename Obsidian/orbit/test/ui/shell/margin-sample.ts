@@ -12,16 +12,17 @@ export const strip: readonly Module[] = [{ of, load: async () => ({ default: imp
     margins.add(margin);
     const cards = state<readonly MarginCard[]>([]), width = state(280);
     margin.life.own(() => { margins.delete(margin); });
-    margin.life.effect(() => {
-      const path = margin.path.value;
+    const fill = (path: string, tries: number): void => {
       void ui.notes.text(path).then(text => {
         if (margin.path.peek() !== path) return;
+        if (text === "" && tries > 0) { margin.life.after(50, () => fill(path, tries - 1)); return; }
         cards.value = [...(text ?? "").matchAll(/Mark(\d+)\./g)].map(({ 1: id, index }): MarginCard => ({
           id: id!, at: index, mark: { text: "2", name: [`第 ${id} 条`, `Card ${id}`] }, brief: { by: "Lin", at: "2026-12-28T09:00:00Z", text: `Card ${id}. Count the birds again at low tide.`, facts: [["1 条回复", "1 reply"]] },
           draw: () => h(TextField, { label: ["回复", "Reply"], value: draft }),
         }));
       });
-    });
+    };
+    margin.life.effect(() => { fill(margin.path.value, 100); });
     return {
       content: derived(() => shown.value && cards.value.length ? { cards: cards.value, open: open.value, width: width.value, collapsed: margin.room.value !== "free" && !wide.value } : null),
       onOpen: card => { opened.push(card); open.value = card; },

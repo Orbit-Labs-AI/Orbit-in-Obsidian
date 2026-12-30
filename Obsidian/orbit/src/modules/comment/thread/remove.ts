@@ -91,7 +91,7 @@ export function createRemoval(host: RemovalHost): ThreadRemoval {
           ? host.stay.call(restoreComment, { comment: id as CommentKey }, { expect: row.$.revision })
           : host.stay.call(restoreThread, { thread: id as ThreadKey }, { expect: row.$.revision }));
         host.trashChanged();
-        toast(host.ground, { key: `comment-restore:${kind}:${id}`, text: kind === "comment" ? words.restoredComment : words.restoredThread });
+        toast(host.ground, { key: "comment-delete:" + id, text: kind === "comment" ? words.restoredComment : words.restoredThread });
       } catch (error) {
         host.fail(error);
       }

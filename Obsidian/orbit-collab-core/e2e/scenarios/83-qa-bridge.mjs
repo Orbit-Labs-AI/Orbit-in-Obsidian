@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { waitSynced } from '../lib.mjs';
 
 const AGENT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../agent.mjs');
-const REFERENCE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../docs/agent/orbit-collab/agent-bridge-reference.md');
+const REFERENCE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../docs/archive/legacy-dev23/agent-orbit-collab/agent-bridge-reference.md');
 function referenceRow(text, operation) {
   const row = text.split('\n').find(line => line.startsWith('| `' + operation + '` |'));
   if (!row) return null;

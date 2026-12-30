@@ -56,7 +56,7 @@ export const calendarPage = (dates: Dates): Draw => (screen, stay) => {
     surface.title(title);
     const look = calendarLook(screen.look, screen.input, team, dates.today);
     const anchor = ui.state<string>(look.day), mode = ui.state<ui.ScheduleMode>(look.mode);
-    const mine = ui.state(look.mine), project = ui.state(look.project);
+    const mine = ui.state(look.mine), narrowed = ui.state<string>(look.project ?? ""), project = ui.derived(() => narrowed.value as Key<"project"> || undefined);
     const range = ui.state<Range | null>(null), retry = ui.state(0), enabled = surface.setting(holidays);
     let previous = today.peek();
     life.effect(() => {
@@ -133,21 +133,25 @@ export const calendarPage = (dates: Dates): Draw => (screen, stay) => {
       const problem: ui.Words | undefined = failed ? (failed instanceof Refusal ? ui.pair(failed.says) : ["日程加载失败。", "Could not load the schedule."])
         : missing.length ? ["未能读取：" + missing.join("、"), "Could not read: " + missing.join(", ")] : undefined;
       const scope = all.find(one => one.key === chosen);
-      const select = (key: Key<"project"> | undefined, label: ui.Words): ui.Line => ({
-        id: key ?? "calendar.all", label, icon: key ? "folder" : "layers", current: key === chosen, onPress: () => { project.value = key; },
-      });
+      const phone = ground.host.hands.value.form === "phone";
+      const choices = [{ id: "", label: allProjects, icon: "layers" }, ...all.filter(one => !one.archived || one.key === chosen).map(one => ({ id: one.key as string, label: ui.asWritten(one.name), icon: "folder" }))];
+      const projectsLines = () => choices.map(({ id, label, icon }): ui.Line => ({ id: id || "calendar.all", label, icon, section: "open", current: id === narrowed.value, onPress: () => { narrowed.value = id; } }));
+      const scopeName: ui.Words = scope ? ui.asWritten(scope.name) : chosen ? ["所选项目", "Selected project"] : allProjects, scoped = all.length > 0 || Boolean(chosen);
+      const exportLine = () => exportCalendarLine(stay, chosen ? { scope: "project", project: chosen } : { scope: mine.value ? "mine" : "all" });
+      const createLine = (): ui.Line => ({ id: "calendar.add", label: ["新建任务", "New task"], icon: "plus", onPress: ({ event }: ui.From) => add(anchor.peek(), event) });
       return ui.h(ui.Page, {
         wide: true,
-        title: scope ? ui.asWritten(scope.name) : chosen ? ["所选项目", "Selected project"] : all.length ? allProjects : ["日程", "Schedule"],
-        turns: all.length || chosen ? () => [select(undefined, allProjects), ...all.filter(p => !p.archived).map(p => select(p.key, ui.asWritten(p.name)))] : [],
+        title,
+        ...phone && chosen && { counts: ui.h(ui.FilterChip, { label: scopeName, onRemove: () => { narrowed.value = ""; } }) },
         tools: team ? [{ id: "calendar.mine", icon: mine.value ? "check" : "user", label: mine.value ? ["只看我的 · 已开启", "Mine only · On"] : ["只看我的", "Mine only"], onPress: () => { mine.value = !mine.peek(); } }] : [],
-        act: { label: ["新建任务", "New task"], icon: "plus", tone: "main", onPress: ({ event }: ui.From) => add(anchor.peek(), event) },
-        more: () => [exportCalendarLine(stay, chosen ? { scope: "project", project: chosen } : { scope: mine.value ? "mine" : "all" })],
+        ...(phone ? {} : { act: { label: ["新建任务", "New task"] as ui.Words, icon: "plus", tone: "main" as const, onPress: ({ event }: ui.From) => add(anchor.peek(), event) } }),
+        more: phone ? () => [...scoped ? projectsLines() : [], createLine(), exportLine()] : () => [exportLine()],
         news: problem && ui.h(ui.AlertBar, { tone: "warn", text: problem, exits: [{ label: again, onPress: () => { retry.value++; } }] }),
         foot: unknown && ui.h(ui.AlertBar, { text: unknown }),
       }, ui.h(ui.Schedule, {
         label: title, place: calendarMain.id, modes: ["month", "week"], mode, anchor, today: today.value, solo: !team,
-        items: items.value, mark: guide?.mark, onOpen: open, onAdd: add, onMove: reschedule,
+        ...!phone && scoped && { beside: ui.h(ui.EditableWord, { name: ["项目", "Project"], value: scopeName, change: { options: choices, value: narrowed } }) },
+        items: items.value, mark: guide?.mark, onOpen: open, ...(phone ? {} : { onAdd: add }), onMove: reschedule,
         empty: problem ? ["日程可能不完整。", "Some items may be missing."] : !answer ? ["正在加载日程…", "Loading schedule…"] : ["这段时间没有日程。选择一天即可新建任务。", "No items in this period. Select a day to add a task."],
         onRange: (from: string, to: string) => { range.value = { from: from as Day, to: to as Day }; },
         canMove: (item: ui.ScheduleItem, change: ui.ScheduleMove): ui.ScheduleCanMove => {

@@ -32,8 +32,8 @@ async function mountedNote(markup: string, files: Record<string, string> = NOTES
 }
 
 describe("the standalone PDF print engine", () => {
-  for (const internalLinks of ["obsidian", "embed"] as const) {
-    it(`refuses a private PDF ${internalLinks} link before reading its note or displaying its path`, { tags: ["export.pdf-links"] }, async () => {
+  for (const internalLinks of ["obsidian", "embed", "path"] as const) {
+    it(`leaves a private PDF ${internalLinks} link as words without reading its note or showing its path`, { tags: ["export.pdf-links"] }, async () => {
       const { world, job } = await mountedNote('<a class="internal-link" data-href="Local/Diary">Diary</a>', {
         ...NOTES, "Local/Diary.md": "private",
       });
@@ -41,10 +41,14 @@ describe("the standalone PDF print engine", () => {
         let reads = 0;
         Object.assign(job.host, { shared: (path: string) => path !== "Local/Diary.md", readNoteMarkdown: async () => { reads++; return "private"; } });
         job.prepare();
-        await assert.rejects(world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks })), { code: "no-note" });
+        await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks }));
         assert.equal(reads, 0);
-        assert.equal(job.root!.querySelector("a")!.getAttribute("href"), null);
+        const anchor = job.root!.querySelector("a")!;
+        assert.equal(anchor.getAttribute("href"), null);
+        assert.equal(anchor.getAttribute("data-href"), null);
+        assert.ok(!job.root!.innerHTML.includes("Local/Diary"));
         assert.ok(!job.root!.querySelector(".orbit-pdf-linked-note"));
+        assert.ok(job.omissions.some(o => o.kind === "vault-link" && o.count === 1));
       } finally { job.destroy(); world.dispose(); }
     });
 
@@ -56,6 +60,7 @@ describe("the standalone PDF print engine", () => {
         job.prepare();
         await world.clock.until(job.apply({ ...DEFAULT_SETTINGS, internalLinks }));
         if (internalLinks === "embed") assert.ok(job.root!.querySelector(".orbit-pdf-linked-note"));
+        else if (internalLinks === "path") assert.equal(job.root!.querySelector("a")!.textContent, "Notes/Other.md");
         else assert.equal(job.root!.querySelector("a")!.getAttribute("href"), "obsidian://open?vault=TestVault&file=Notes%2FOther.md");
         privateNow = true;
         assert.throws(job.checkSources, { code: "no-note" });
@@ -63,15 +68,22 @@ describe("the standalone PDF print engine", () => {
     });
   }
 
-  it("checks nested PDF embeds before the host renderer sees them", { tags: ["export.pdf-engine"] }, async () => {
+  it("skips unshared nested PDF embeds without reading them or stopping the host renderer", { tags: ["export.pdf-engine"] }, async () => {
     let rendered = 0;
+    const reads: string[] = [];
     const world = await createMockPdfWorld({ files: { "A.md": "![[Other]]", "Other.md": "![[Local/photo.png]]", "Local/photo.png": "secret" },
       useRealEngine: true, renderMarkdown: async () => { rendered++; } });
     try {
       await world.module.load();
-      Object.assign(world.module.engineHost, { shared: (path: string) => !path.startsWith("Local/") });
-      await assert.rejects(world.clock.until(world.module.exportToBytes("A.md")), { code: "no-note" });
-      assert.equal(rendered, 0);
+      const origRead = world.module.adapter.readNoteMarkdown;
+      Object.assign(world.module.engineHost, {
+        shared: (path: string) => !path.startsWith("Local/"),
+        readNoteMarkdown: async (note: { path: string }) => { reads.push(note.path); return origRead(note as never); },
+      });
+      const bytes = await world.clock.until(world.module.exportToBytes("A.md"));
+      assert.ok(bytes.byteLength > 0);
+      assert.equal(rendered, 1);
+      assert.ok(!reads.includes("Local/photo.png"));
     } finally { world.dispose(); }
   });
 

@@ -1,5 +1,5 @@
 import {
-  BUILT_IN, cannot, drivers, requests,
+  BUILT_IN, cannot, codeOnly, drivers, requests,
   type AgentChangeOutcome, type AgentStepChange, type Driver, type DriverData, type Handoff, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import { answerLength, instructions, isTeamTurn, sendQuestion, type Source } from "../../contracts/alphaino.ts";
@@ -15,6 +15,7 @@ import { digest, Refusal, type AnyOperation, type Context, type Item, type Json,
 import { askingIn, isConfirmed, readQuestion, sentOf, sharedAtPublication } from "../../shared/agent/question.ts";
 import { read as readPlace, type Place } from "../../shared/markdown/place.ts";
 import type { ToolSpec } from "../../shared/model/session.ts";
+import { screens, toast, type Words } from "../../ui/index.ts";
 import { keepSources } from "./chats.ts";
 import { cite, unmarked } from "./cite.ts";
 import { history, turnIn } from "./history.ts";
@@ -133,6 +134,7 @@ export class Program implements Driver {
   readonly #there = new WeakMap<Terms, ReadonlySet<Key>>();
   readonly #operations = new Map<string, AnyOperation>();
   #classifiers: readonly Item<Record<never, never>, PrivacyClassifier>[] = [];
+  readonly #toldUnkeptSources = new Set<string>();
   #hasTools = false;
   /** The run at work on this device; a part belongs to it and is judged by its guards. */
   #live: Handoff | undefined;
@@ -245,9 +247,15 @@ export class Program implements Driver {
       .map(([address, one]) => ({ n: 0, title: "", address, revision: one.revision, private: one.private, cited: false }))]
       .map((one, index) => ({ ...one, n: index + 1 }));
     const kept = whole.slice(0, contextLimits.maxSources);
-    await this.#context.work.run({ lane: "now", signal }, me => keepSources(me, {
-      request: handoff.request, earlier, left: left + whole.length - kept.length, sources: kept.map(one => ({ ...one, cited: used.has(one.n) })),
-    }));
+    try {
+      await this.#context.work.run({ lane: "now", signal }, me => keepSources(me, {
+        request: handoff.request, earlier, left: left + whole.length - kept.length, sources: kept.map(one => ({ ...one, cited: used.has(one.n) })),
+      }));
+    } catch (error) {
+      if (signal.aborted) return "interrupted";
+      this.#report(error);
+      this.#tellUnkeptSources(error);
+    }
     const latest = await read().catch((error: unknown) => { if (!signal.aborted) this.#report(error); });
     handoff.unread(newer.size);
     if (signal.aborted) return "interrupted";
@@ -263,7 +271,7 @@ export class Program implements Driver {
     const handoff = this.#live, run = `run:${digest(part.request)}` as RunKey, input = { request: part.request, run };
     if (!handoff) return false;
     return this.#context.work.run({ lane: "now", signal: part.signal }, async me =>
-      this.#may(me, handoff) && me.may(sendQuestion, input).yes && handoff.as.may(sendQuestion, input).yes).catch(() => false);
+      this.#may(me, handoff) && me.may(sendQuestion, input).yes && handoff.as.may(sendQuestion, input, this.#context.workspace.kind === "solo" ? "permission" : undefined).yes).catch(() => false);
   }
 
   /** The way out for a part: the guards of the run it belongs to, then the reach that carries it to the model, once. */
@@ -475,5 +483,16 @@ export class Program implements Driver {
     }).catch(error => this.#report(error)).finally(() => { work.forget("close"); over.abort(); });
     return now;
   }
-  #report(error: unknown): void { if (!this.#context.signal.aborted) this.#context.work.once("failed", "now", () => { throw error; }); }
+  #tellUnkeptSources(error: unknown): void {
+    const code = error instanceof Refusal ? error.code : "failed";
+    if (this.#toldUnkeptSources.has(code) || !this.#context.has(screens)) return;
+    const here = this.#context.use(screens).here;
+    if (!here?.host?.life || typeof here.win?.peek !== "function") return;
+    this.#toldUnkeptSources.add(code);
+    const text: Words = error instanceof Refusal
+      ? [`未能记下回答的依据。${error.says.zh}`, `Could not keep the sources for this answer. ${error.says.en}`]
+      : ["未能记下回答的依据。", "Could not keep the sources for this answer."];
+    toast(here, { key: "alphaino.sources-unkept", tone: "warn", text });
+  }
+  #report(error: unknown): void { if (!this.#context.signal.aborted) this.#context.work.once("failed", "now", () => { throw codeOnly(error); }); }
 }

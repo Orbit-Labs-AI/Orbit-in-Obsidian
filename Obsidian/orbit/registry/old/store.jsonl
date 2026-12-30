@@ -3,6 +3,8 @@
 {"old":"kernel/store.bridge-layout","to":"store.layout-status"}
 {"old":"kernel/store.bridge-maintain","to":"store.event-packs"}
 {"old":"kernel/task.bridge-pack","to":"store.task-history-pack"}
+{"old":"personal/orbit-personal/record/Orbit/README.md","why":"Legacy generated or cache record `Orbit/README.md`; the unified store replaces its content and existing files stay on disk; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
+{"old":"personal/orbit-personal/record/Orbit/store.json","why":"Legacy generated or cache record `Orbit/store.json`; the unified store replaces its content and existing files stay on disk; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
 {"old":"store/history.pack","to":"store.task-history-pack"}
 {"old":"store/store.catalog","to":"store.catalog","why":"Generated on demand from module declarations instead of writing a shared catalog.json file that different builds overwrite."}
 {"old":"store/store.choice-files","to":"store.choice-records","why":"Whole-file Personal choice records merge into the shared event-sourced decision store so concurrent device edits are never lost."}
@@ -34,6 +36,10 @@
 {"old":"store/store.state-of-a-person","to":"store.account-state"}
 {"old":"store/store.whole-writes","to":"store.atomic-staging"}
 {"old":"sync/store.device-files","to":"store.file-per-device"}
+{"old":"team/orbit-collab-core/record/Collaboration/catalog.json","why":"Legacy generated or cache record `Collaboration/catalog.json`; the unified store replaces its content and existing files stay on disk; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
+{"old":"team/orbit-collab-core/record/Collaboration/state/index/<login>.json","why":"Legacy generated or cache record `Collaboration/state/index/<login>.json`; the unified store replaces its content and existing files stay on disk; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
+{"old":"team/orbit-identity/record/Collaboration/README.md","why":"Legacy generated or cache record `Collaboration/README.md`; the unified store replaces its content and existing files stay on disk; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
+{"old":"team/orbit-identity/record/Collaboration/store.json","why":"Legacy generated or cache record `Collaboration/store.json`; the unified store replaces its content and existing files stay on disk; owner decision 2026-12-30 (可以不再读取旧名字), files remain on disk.","source":"doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"}
 {"old":"work/board.projection-warning","to":"store.projection-warning","why":"Moved from Board to store so every derived-copy write failure keeps the authoritative record safe and surfaces a warning."}
 {"old":"work/decision.older","to":"store.event-packs","why":"Packed decisions come back when a card, a dialog or a list needs them, with the reason and Retry, like every other packed record."}
 {"old":"work/task.event-store","to":"store.task-event-log","why":"Personal task event logs and Team Markdown task notes merge into one event-backed task store."}

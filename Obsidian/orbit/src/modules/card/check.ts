@@ -189,7 +189,7 @@ export function makeCheckCards(deps: CheckDeps) {
         fine: false,
         says: writable
           ? {
-              zh: "这篇笔记在归档文件夹里，而“归档笔记中也显示卡片”已关闭。",
+              zh: "这篇笔记在归档文件夹里，而“归档笔记中的卡片”已关闭。",
               en: "This note is in an archive folder and “Show cards in archived notes” is off.",
             }
           : {
@@ -200,8 +200,8 @@ export function makeCheckCards(deps: CheckDeps) {
           ? {
               fix: {
                 operation: updateSettings.id,
-                input: { set: { [showInArchive.id]: true }, for: team ? "team" : "person" },
-                name: { zh: "归档笔记中也显示卡片", en: "Show cards in archived notes" },
+                input: { set: { [showInArchive.id]: true }, for: "team" },
+                name: { zh: "归档笔记中的卡片", en: "Show cards in archived notes" },
               },
             }
           : {}),
@@ -284,12 +284,12 @@ export function makeCheckCards(deps: CheckDeps) {
       en: "The link on {lines} is not alone on its line; only a link standing alone on its line appears as a card.",
     });
     explain(namedXLines, "named-links-off", {
-      zh: "{lines}的带标题 X 链接未转为卡片，因为“带标题链接也转卡片”已关闭。",
+      zh: "{lines}的带标题 X 链接未转为卡片，因为“带标题链接的卡片”已关闭。",
       en: "The named X link on {lines} stays a text link because “Turn named links into cards” is off.",
     }, {
       operation: updateSettings.id,
       input: { set: { [namedLinks.id]: true }, for: "person" },
-      name: { zh: "带标题链接也转卡片", en: "Turn named links into cards" },
+      name: { zh: "带标题链接的卡片", en: "Turn named links into cards" },
     });
     explain(nocardLines, "marked-nocard", {
       zh: "{lines}的链接带有 \"nocard\" 标记，因此只显示为普通链接。",

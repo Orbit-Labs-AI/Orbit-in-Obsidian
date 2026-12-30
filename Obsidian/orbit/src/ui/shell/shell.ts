@@ -2,8 +2,8 @@ import { computed, signal, untracked } from "@preact/signals";
 import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, TFolder, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import type { GuideSurface } from "../../contracts/system-guide.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
-import { dialogs, fences, offer, Refusal, updateSettings, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
-import { createGuideHelp } from "../guide-help.ts";
+import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
+import { createGuideHelp, guideEnvFor } from "../guide-help.ts";
 import type { LayoutHost } from "../../contracts/layout.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Child, type Ground } from "../component.ts";
@@ -39,6 +39,7 @@ import { Looks } from "./looks.ts";
 import { isQuiet, isUnsaid, refusals, type RefusalContext } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
 import { standing } from "./stands.ts";
+import { anyLeafShown } from "./visibility.ts";
 import { besideNow, change, isBeside, rename, reveal, searchVault, substitute, toggle, typeOf, viewOf, type Around } from "./view.ts";
 import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
@@ -113,8 +114,7 @@ export class Shell extends Component {
         const orbit = (this.#orbit.value, this.#running);
         if (!orbit || !orbit.operations().some(op => op.id === "system.open-guide")) return null;
         return {
-          workspace: orbit.me.workspace.kind,
-          role: orbit.me.workspace.kind === "team" && orbit.me.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" : undefined,
+          ...guideEnvFor(orbit.me),
           allows: when => orbit.unmet(when) === undefined,
         };
       },
@@ -236,8 +236,7 @@ export class Shell extends Component {
         const declared = this.#declared.get(view);
         if (!declared) return false;
         const type = (view.data as ViewData).type;
-        return [typeOf(declared), ...type ? [type] : []].some(name =>
-          this.#plugin.app.workspace.getLeavesOfType(name).some(leaf => leaf.view.containerEl.isShown()));
+        return anyLeafShown(this.#plugin.app.workspace, [typeOf(declared), ...type ? [type] : []]);
       },
       lines: (at, about) => session.life.ended ? [] : this.#lines(at, about),
       watchSurfaces: hear => { this.#surfaceHears.add(hear); return () => { this.#surfaceHears.delete(hear); }; },
@@ -265,7 +264,7 @@ export class Shell extends Component {
 
   sayNote(path: string, text: Words, action?: ToastSpec["action"]) {
     const message = toast(this.host.home, {
-      text, action, lasting: !!action,
+      text, action, lasting: !!action, arrives: true,
       note: { title: path, onOpen: async () => { await this.#notes.show(path); } },
     });
     if (this.#attached) this.host.life.on(this.#attached.signal, "abort", message.close, { once: true });
@@ -319,6 +318,7 @@ export class Shell extends Component {
     const moved = () => { this.#layout.value += 1; this.#syncSurface(); };
     this.registerEvent(app.workspace.on("layout-change", moved));
     this.registerEvent(app.workspace.on("active-leaf-change", moved));
+    this.registerEvent(app.workspace.on("resize", moved));
     if (!Platform.isMobile) this.#entry(this.#plugin.addStatusBarItem());
     life.own(() => { commands.show([]); for (const declared of [...this.#fences.keys()]) this.#fence(declared, false); });
     life.effect(() => { commands.show(this.#ways.value, this.host.language.value); });

@@ -1,4 +1,5 @@
 import { Answers } from "./answers.ts";
+import type { JudgeWrite, Review, TeamAct } from "./store/team-rights.ts";
 import { canonical, namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { service, signal, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
@@ -10,9 +11,9 @@ import { Points } from "./points.ts";
 import { slot } from "./slot.ts";
 import { denied, Voices } from "./voices.ts";
 import { Refusal, type Key, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
-import { created } from "./store/seen.ts";
+import { created, type Seen } from "./store/seen.ts";
 import type { LiveIndex, Query } from "./store/live.ts";
-import { memory, Store, Unopened, type Head } from "./store/store.ts";
+import { ERASE_ATTACHMENTS, memory, Store, Unopened, type Head } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look, Revision } from "./store/record.ts";
 import type { EraseRights } from "./store/erase-auth.ts";
@@ -81,20 +82,31 @@ export interface KernelErase {
   revisionOf(of: string, key: string): Promise<Revision | undefined>;
   wasUndone(actIds: readonly ActId[]): Promise<boolean>;
   status(): Promise<EraseStatusInfo>;
-  environment(): {
+  environment(scope?: "private" | "shared"): Promise<{
     readonly workspace: "solo" | "team";
     readonly carrier: "git" | "obsidian-sync" | "folder" | "none";
     readonly gitBackup: boolean;
     readonly privateInBackup: boolean;
-    readonly privateWasTracked: boolean;
+    readonly privateWasTracked: boolean | "unknown";
     readonly otherDevices: boolean;
     readonly localOnly: boolean;
-  };
+  }>;
   onErased(hear: (notice: { readonly act: ActId; readonly scope: "private" | "shared"; readonly targets: readonly EraseTarget[]; readonly at: Moment }) => void, signal: AbortSignal): void;
   onRewriteStatus(hear: () => void, signal: AbortSignal): void;
   onUndo(hear: (undoneAct: ActId) => void, signal: AbortSignal): void;
 }
 export const kernelErase = freeze(service<KernelErase>("kernelErase", { en: "Permanent erasure is unavailable here.", zh: "此处无法执行彻底抹除。" }, ["store"]));
+export type ProofAnswer = "yes" | "no" | "device" | "wait";
+export type ActProver = (key: string, act: Act) => ProofAnswer;
+export interface Unconfirmed { readonly act: Act; readonly reason: "signature" | "device"; readonly signer: string | null }
+export interface KernelProof {
+  /** The identity module answers whether a truly signed act counts; the returned function judges waiting acts again. */
+  share(judge: ActProver, signal: AbortSignal): (force?: boolean) => void;
+  /** Acts on the proven collections that have no effect, each with why. */
+  unconfirmed(): readonly Unconfirmed[];
+  watch(hear: () => void, signal: AbortSignal): () => void;
+}
+export const kernelProof = freeze(service<KernelProof>("kernelProof", { en: "Checking whether an act counts is unavailable here.", zh: "此处无法核对操作是否有效。" }, ["identity"]));
 export type Stop = () => void;
 export interface Item<Data, Code> { readonly module: string; readonly id: string; readonly data: Data; readonly order?: number; readonly code: Code | undefined; load(): Promise<Code> }
 export interface ModuleState { readonly of: Contract; readonly state: Part["state"]; readonly says?: Words; readonly takes: readonly string[] }
@@ -144,6 +156,14 @@ export interface Context extends Watch {
   /** Reads the records that lie on this device again, also those of which nobody told, and lets every module do the same with what it keeps of files. */
   reread(): Promise<void>;
   receiveLog(paths: readonly string[]): Promise<void>;
+  /** `known` says whether an act stands for its author at all, `judge` whether it also may. */
+  reviewTeamWrites(judge: JudgeWrite, known?: JudgeWrite): Review;
+  /** The runs of shared acts that a device has truly signed with this key, as far as they are here. */
+  signedRuns(device: string, key: string): Promise<Seen>;
+  /** Every act on a record of the team that is here, also of tables that nobody has open. */
+  teamActs(): Promise<readonly TeamAct[]>;
+  isPrivateAct(act: ActId): boolean;
+  readyToFoundTeam(): Promise<boolean>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   preservesLog(original: Act, candidate: Act): boolean;
   acceptedErases(): ReadonlyMap<ActId, string>;
@@ -294,6 +314,7 @@ export class Orbit {
       }
     }, person, workspace.kind === "team", onAside);
     this.store.onRewrite = () => { for (const hear of this.#rewriteListeners) void this.work.watch("store.erase-status", () => hear()); };
+    this.store.log.syncSettingOff = () => this.#syncSettingOff();
     this.#follows = new Follows(host, this.store, this.work, (owner, here, cause, signal, key, skipped) => this.#speaker(this.#voices.bind(owner, { skipped, by: here || cause.by.person === person ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     this.#voices = new Voices(person, this.work, act => this.store.origin(act), caller => this.#speaker(caller));
     this.#answers = new Answers(this.work, (operation, input, caller) => this.#gate.call(operation, input, caller),
@@ -433,6 +454,10 @@ export class Orbit {
       ...(this.#soloPerson && { soloPerson: this.#soloPerson }),
     }));
     for (const file of await this.host.local.list("kernel")) {
+      if (file === ERASE_ATTACHMENTS) {
+        await this.store.loadPendingAttachments();
+        continue;
+      }
       if (/^kernel\/\.device\.[^/]+\.[1-9]\d*\.part$/.test(file)) {
         await this.host.local.remove(file);
         continue;
@@ -506,7 +531,7 @@ export class Orbit {
   #when(when?: When): boolean { return this.unmet(when) === undefined; }
 
   #has(id: string, service: Service): boolean {
-    const builtin = service === agentEntry || service === kernelErase;
+    const builtin = service === agentEntry || service === kernelErase || service === kernelProof;
     if (!builtin && !this.#services.has(service)) return false;
     if (service.only && service.only !== "named" && !service.only.includes(id)) return false;
     if (!builtin && service.only !== "named") return true;
@@ -747,6 +772,9 @@ export class Orbit {
       return { value: locked.value, from: "team", locked: true, wrote: locked.wrote, ...(conflicts ? { conflicts } : {}), ...held };
     }
     const team = readLayer(settings, module, "values");
+    if (!solo && !team && of.unverified !== undefined && this.store.teamRights?.refusedSetting(settings.id, module, of.id)) {
+      return { value: of.unverified, from: "team", locked: true, wrote: null, ...held };
+    }
     const conflicts = !solo && team ? this.#teamConflicts(of, module, false, team.value) : undefined;
     const conflictField = conflicts ? { conflicts } : {};
     if (of.for === "team" || (!solo && of.when?.role === "maintainer")) {
@@ -788,6 +816,13 @@ export class Orbit {
       : { en: (along.length ? `Switched off ${main.en} (and ${enMore}). Notes and records stay.` : `Switched off ${main.en}. Notes and records stay.`).slice(0, 1000),
           zh: (along.length ? `已停用“${main.zh}”（${zhMore} 也已停用）。笔记和记录都会留着。` : `已停用“${main.zh}”。笔记和记录都会留着。`).slice(0, 1000) };
     return { along: along.map(p => p.id), says };
+  }
+
+  #syncSettingOff(): boolean {
+    if (this.#workspace.kind !== "solo") return false;
+    if (!this.store.has(deviceSettings) || this.store.unavailable(deviceSettings.id)) return false;
+    const heads = this.store.table(deviceSettings).heads("sync", "values/sync.git");
+    return !heads.some(head => head.unreadable || (head.value !== null && head.value !== false));
   }
 
   #value(module: string, name: string, person = this.person, observe?: Caller["observe"]): unknown {
@@ -1014,7 +1049,19 @@ export class Orbit {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
       },
-      inspectLog: (name, raw) => this.store.log.decode(name, raw),
+      readyToFoundTeam: async () => {
+        if (!this.host.keys || !this.store.teamRights || !part.of.collections?.some(of => of.teamRight === "roster")) return false;
+        const { unread, missing, unwritten } = await this.store.check();
+        return !unread.length && !missing.length && !unwritten;
+      },
+      signedRuns: (device, key) => this.store.log.signedBy(device, key),
+      teamActs: () => this.store.teamActs(),
+      isPrivateAct: act => this.store.privateAct(act),
+      reviewTeamWrites: (judge, known) => {
+        if (!this.store.teamRights || !part.of.collections?.some(of => of.teamRight === "roster")) throw new Refusal("forbidden", "Only the roster owner can check team records");
+        return this.store.teamRights.review(judge, alive.signal, known);
+      },
+      inspectLog: (name, raw) => this.store.log.decode(name, raw, false, true),
       preservesLog: (original, candidate) => this.store.preservesLog(original, candidate),
       acceptedErases: () => this.store.acceptedErases(),
       unbackedErases: () => this.store.unbackedErases(),
@@ -1040,6 +1087,11 @@ export class Orbit {
         const speaker = from && "call" in from ? from : undefined;
         if (inspection?.own || speaker && this.#voices.of(speaker)?.own) throw denied();
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
+        if (service === kernelProof) return slot(services, service, (): KernelProof => ({
+          share: (judge, stop) => this.store.shareProof(judge, stop),
+          unconfirmed: () => this.store.unconfirmed(),
+          watch: (hear, stop) => this.store.watchProof(hear, stop),
+        })) as T;
         if (service === kernelErase) return slot(services, service, (): KernelErase => ({
           device: this.store.device,
           share: (rights, stop) => this.store.shareErase(rights, stop),
@@ -1061,15 +1113,41 @@ export class Orbit {
           revisionOf: (of, key) => this.store.revisionOf(of, key),
           wasUndone: ids => this.store.wasUndone(ids),
           status: () => this.store.eraseStatus(),
-          environment: () => ({
-            workspace: this.#workspace.kind,
-            carrier: this.host.carrier?.kind ?? "none",
-            gitBackup: this.host.carrier?.kind === "git",
-            privateInBackup: this.host.privacy?.includeInBackup === true,
-            privateWasTracked: false,
-            otherDevices: this.store.log.otherDevices(),
-            localOnly: !this.store.log.privacy.carried || !this.host.carrier || this.host.carrier.kind === "none",
-          }),
+          environment: async (scope?: "private" | "shared") => {
+            const carrier = this.host.carrier?.kind ?? "none";
+            const hostGitBackup = typeof this.host.privacy?.gitBackup === "function"
+              ? this.host.privacy.gitBackup()
+              : this.host.privacy?.gitBackup === true;
+            const gitBackup = carrier === "git" || hostGitBackup || (this.#workspace.kind === "solo" && this.#value("git", "git.backup") === true);
+            const privateInBackup = this.host.privacy?.includeInBackup === true;
+            let privateWasTracked: boolean | "unknown" = false;
+            if (scope !== "shared" && !privateInBackup) {
+              const check = this.host.privacy?.privateHistory ?? this.host.privacy?.git;
+              if (check) {
+                try {
+                  const proof = await check();
+                  privateWasTracked = proof === "tracked" || proof === "history"
+                    ? true
+                    : proof === "excluded" || proof === "none"
+                      ? false
+                      : "unknown";
+                } catch {
+                  privateWasTracked = "unknown";
+                }
+              } else if (gitBackup) {
+                privateWasTracked = "unknown";
+              }
+            }
+            return {
+              workspace: this.#workspace.kind,
+              carrier,
+              gitBackup,
+              privateInBackup,
+              privateWasTracked,
+              otherDevices: this.store.log.otherDevices(),
+              localOnly: carrier === "none" || (scope !== "shared" && !this.store.log.privacy.carried),
+            };
+          },
           onErased: (hear, life) => {
             const stop = AbortSignal.any([signal, life]);
             if (stop.aborted) return;

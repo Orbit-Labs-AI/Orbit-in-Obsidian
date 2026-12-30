@@ -8,7 +8,7 @@ This folder holds the repository-owned data for `npm run check:registry`:
 - `words.jsonl`: shared glossary, forbidden terms, mixed pairs, plain exceptions, and team-only words.
 - `origins.txt`: frozen origin keys from the legacy survey and feature inventory.
 - `released-team.txt` and `released-personal.txt`: frozen keys for the nine [declaration kinds](../src/shared/registry.ts) in the previous Team and Personal editions.
-- `old/<module>.jsonl`: origin mappings and retirement records for each module, sorted by `old` key.
+- `old/<module>.jsonl`: origin mappings, machine-checked lives-on rows (`reader`, `test`, optional `successor`), and source-cited retirement records (`why`, `source`) for each module, sorted by `old` key.
 - `old.jsonl`: optional shared origin/retirement file (kept empty once per-module files live under `old/`).
 - `tools.jsonl`: optional declarations for external CLI, packaging, installer, and test-runner scripts (`id`, `feature`, `at`, `zh`, `en`, optional `replaces`). Multiple unique `id` entries may cite the same `at` path. Nothing in `src/` imports this file, so it stays out of `main.js`.
 - `asks.ts`: single list of gated operations (`agent: "never"`, `agent: "asks"`, `shown: true`), settings that an agent changes only after asking (`agent: "asks"`) and confirmation uses (`stays` with the rule that allows each, and `goes` by zone which may only shrink), verified by `test/registry/asks.test.ts`.
@@ -19,6 +19,31 @@ Product feature lists live beside each module at `Obsidian/orbit/src/modules/<mo
 ## Platform coverage (`platforms`)
 
 Each row in `features.ts` carries `platforms` as `"all"` or an exception object over `mac`, `windows`, `linux`, `tablet`, `phone`, and `mobile` (which stands for `tablet` and `phone` together and cannot appear beside either). Only exceptions are listed; omitted platforms work as designed. Each exception begins with `"another way: "` or `"no: "` and gives one English sentence; marking all five as `"no"` is refused. Rows without `platforms` are counted per module while unfilled, refused as soon as another row of the same module names `platforms`, and refused everywhere under `--release`. Like `what`, `platforms` is for builders: nothing in `src/` imports `features.ts`, so neither reaches `main.js`.
+
+## Released-name lives-on and retirement rows
+
+Released Team and Personal keys that live on under another kind, shared reader, or renamed mechanism — or that were explicitly retired — are recorded in `old/<module>.jsonl` and checked against the repository on disk:
+
+- Lives-on rows (`old`, `reader`, `test`, optional `successor`):
+  - `reader`: `Obsidian/orbit/src/<file>#<symbol>`. The checker verifies that the file exists and declares `<symbol>` outside comments, and refuses dropped-item lists (`DROPPED_*` in `src/shared/old-settings*.ts` and `left(...)` entries in `src/modules/transfer/places.ts`).
+  - `test`: `Obsidian/orbit/test/<file>.test.<ext>#<probe>`. The checker verifies that the file exists, defines `test()` or `it()` cases, and contains `<probe>` outside comments.
+  - `successor` (optional): one declared item (`<kind>:<id>`) or feature (`feature:<id>`), or a non-empty list of them when one old item split across several successors. Required whenever the fixed literal part of `old` does not appear in the active reader code or test file. Run `node Obsidian/orbit/scripts/registry.ts --renamed-lives-on` to list every row carrying `successor` for audit.
+- Retired released rows (`old`, `why`, `source`): retiring a released `team/*` or `personal/*` key in `old/<module>.jsonl` requires a verifiable `source` (`owner:<rev>#<id>`, `contract:src/<path>.ts`, or `doc:<path>#<anchor>` whose file exists in the repository); bare free-text retirements are refused.
+
+<a id="owner-2026-12-30"></a>
+## Owner decision 2026-12-30: retire 98 legacy names
+
+On 2026-12-30 the owner approved retiring 98 legacy Team and Personal keys (可以不再读取旧名字). Those names no longer need a runtime reader. Their rows in `old/<module>.jsonl` carry `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30"`, and any existing files stay on disk untouched. Everything else without a verified runtime reader and asserting test stays open in `--release --all`; only these 98 keys and the two earlier owner-approved retirements (`owner:bc4740f21#work/board.bases-view` and `owner:bc4740f21#Q10`) are recorded as retired.
+
+<a id="owner-2026-12-30-0337"></a>
+## Owner decision 2026-12-30 03:37: retire 29 legacy display, marker, plugin-sync and command keys
+
+At 03:37 on 2026-12-30 the owner retired all 29 remaining legacy keys: the 15 old Board display settings, the last-opened project, the third-party plugin sync settings and snapshot record, the saved Obsidian Git values, the 4 page marker properties, and the 3 operations and command (都不带). Their rows in `old/<module>.jsonl` carry `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0337"`. Files already on disk remain untouched, and this decision covers no key outside those 29.
+
+<a id="owner-2026-12-30-0341"></a>
+## Owner decision 2026-12-30 03:41: old data need not be carried over
+
+At 03:41 on 2026-12-30 the owner decided that every function moves to the new version, while old data and compatibility with old versions need not be considered (功能是要迁移过来重构的，只是很多就数据处理和版本兼容不用考虑). The takeover therefore offers only the parts without a known fault. On this basis one released key is retired: `team/orbit-sync/setting/signersPin`, the signing keys that an old device trusted. The function itself lives on as the operation `guard.pin-signers`. The retired key's row in `old/guard.jsonl` carries `"source": "doc:Obsidian/orbit/registry/README.md#owner-2026-12-30-0341"`, and the old file stays in `.git/orbit-sync`.
 
 ## Import a module’s feature list
 

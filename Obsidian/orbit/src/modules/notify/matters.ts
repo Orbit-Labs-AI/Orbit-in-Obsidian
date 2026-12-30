@@ -9,6 +9,8 @@ export function waitingMatter(context: Context, one: Listed, identity?: Identity
   const rule = tells[one.kind];
   if (!rule) return null;
   const { source, entry, round, until, item, from } = one;
+  if (from?.person === context.me && !from.agent) return null;
+  if (context.workspace.kind === "solo" && one.kind === "revise" && !from?.agent) return null;
   const label = from && authorLabel(nameAuthor(from, {
     me: context.me, workspace: context.workspace.kind, device: context.device, identity, nameOf: id => context.nameOf(id),
   }));

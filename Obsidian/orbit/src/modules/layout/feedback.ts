@@ -59,7 +59,7 @@ export function layoutFeedback(context: Context, ui: Screens | undefined, host: 
         if (!latest || !host?.desktop || latest.publishedBy === context.me || offerOrder(latest) <= (own?.lastOfferShown ?? "")) return;
         context.work.once("layout-offered", "soon", async turn => {
           await turn.call(saveDeviceState, { lastOfferShown: offerOrder(latest) });
-          toast(ui.host.home, { key: "layout.available", text: layoutNotice("available", latest), action: {
+          toast(ui.host.home, { key: "layout.available", text: layoutNotice("available", latest), arrives: true, action: {
             label: ["查看", "View"], onPress: () => mine().call(openOffers, {}),
           } });
         });

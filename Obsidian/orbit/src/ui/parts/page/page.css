@@ -261,20 +261,6 @@
     .orbit-page-top[data-fold="4"] .orbit-page-title > button.orbit-button {
       gap: 0;
     }
-
-    .orbit-page-seek > .orbit-unfolding-action,
-    .orbit-page-tool > .orbit-unfolding-action {
-      padding-inline: var(--orbit-inset);
-    }
-
-    .orbit-page-seek .orbit-unfolding-action-words,
-    .orbit-page-tool .orbit-unfolding-action-words {
-      position: absolute;
-      inline-size: 1px;
-      block-size: 1px;
-      overflow: hidden;
-      clip-path: inset(50%);
-    }
   }
 
   .orbit-page-body {
@@ -303,6 +289,18 @@
 
   .orbit-page[data-margin] > .orbit-page-body > .orbit-page-main {
     inline-size: auto;
+  }
+
+  /* The bar of the calendar is the second line of its page. */
+  .orbit-page-top:has(+ .orbit-page-body > .orbit-page-main > .orbit-schedule) {
+    padding-block-end: 6px;
+  }
+
+  /* Where the pane is hardly wider than what one can read, all views of a page have the same edges. */
+  @container orbit (inline-size < 1160px) {
+    .orbit-page {
+      --orbit-page-width: 100cqi;
+    }
   }
 
   @container orbit (inline-size < 860px) {

@@ -23,7 +23,7 @@ Who acts here: I, my devices and my agents.
 
 ### Member folders location (`identity.member-folder`)
 
-Each member has their own folder here.
+Sets where the folders of the members are. Each member has a folder of their own there.
 
 | Property | Value |
 | --- | --- |
@@ -39,7 +39,7 @@ Each member has their own folder here.
 
 ### Note with member roster (`identity.roster-note`)
 
-So that members who haven't joined yet can be listed.
+Names the note that holds the roster, so that members who haven't joined yet are listed too.
 
 | Property | Value |
 | --- | --- |
@@ -573,7 +573,7 @@ No output.
 
 ### Remove a device (`identity.remove-device`)
 
-Stops it on this device at once; other devices that trust this one stop it after syncing. What it wrote stays. It cannot be undone.
+Stops it on this device at once; other devices that trust this one stop it after syncing. What has arrived here from it keeps its effect; what arrives later counts only if you confirm it here. It cannot be undone.
 
 | Property | Value |
 | --- | --- |
@@ -586,6 +586,7 @@ Stops it on this device at once; other devices that trust this one stop it after
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `key` | `string (<= 60)` | Yes | The key of the device |
+| `late` | `boolean` | No | Confirm that what arrived after the removal was written before it |
 
 #### Answer
 

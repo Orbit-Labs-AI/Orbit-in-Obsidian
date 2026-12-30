@@ -9,7 +9,7 @@ import {
 import { archiveFolder, archiveOf, inArchive } from "../../contracts/lifecycle.ts";
 import {
   deviceSettings,
-  personSettings,
+  type Watch,
   settings,
   type Context,
   type Look,
@@ -96,33 +96,11 @@ function resolveArchiveFolder(raw: unknown): string {
   }
 }
 
-function layeredSetting(
-  look: Look,
-  module: string,
-  name: string,
-  solo: boolean,
-  me: string,
-  keptSolo: boolean,
-): unknown {
-  const read = (of: typeof settings | typeof deviceSettings, id: string): unknown => look.get(of, id)?.values[name];
-  const personId = personSettings(module, solo, me);
-  return read(deviceSettings, module)
-    ?? (personId ? read(settings, personId) : undefined)
-    ?? (!solo && keptSolo ? read(settings, `${module}@me`) : undefined)
-    ?? read(settings, module);
-}
-
-export function readScopeConfig(
-  look: Look,
-  who: { readonly solo: boolean; readonly me: string; readonly keptSolo: boolean },
-): ScopeConfig {
-  const rawWatched = layeredSetting(look, "document", watchedFolders.id, who.solo, who.me, who.keptSolo);
-  const rawExcluded = layeredSetting(look, "document", excludedFolders.id, who.solo, who.me, who.keptSolo);
-  const rawArchive = layeredSetting(look, "lifecycle", archiveFolder.id, who.solo, who.me, who.keptSolo);
+export function readScopeConfig(look: Pick<Watch, "setting">): ScopeConfig {
   return {
-    archive: resolveArchiveFolder(rawArchive),
-    excluded: parseFolderList(rawExcluded, excludedFolders.normal),
-    watched: parseFolderList(rawWatched, watchedFolders.normal),
+    archive: resolveArchiveFolder(look.setting(archiveFolder)),
+    excluded: parseFolderList(look.setting(excludedFolders), excludedFolders.normal),
+    watched: parseFolderList(look.setting(watchedFolders), watchedFolders.normal),
   };
 }
 
@@ -219,11 +197,6 @@ export function judgeScope(
 }
 
 export function createScopeController(context: Context, ignores?: VaultIgnores): ScopeController {
-  const who = {
-    solo: context.workspace.kind === "solo",
-    me: context.me,
-    keptSolo: context.keptSoloSettings,
-  };
   let compiled: CompiledScope | undefined;
   let dirty = true;
   let subscribing = false;
@@ -231,7 +204,7 @@ export function createScopeController(context: Context, ignores?: VaultIgnores):
 
   const ensureCompiled = (): CompiledScope => {
     if (!compiled || dirty) {
-      compiled = compileScope(readScopeConfig(context, who));
+      compiled = compileScope(readScopeConfig(context));
       dirty = false;
     }
     return compiled;
@@ -295,14 +268,14 @@ export function createScopeController(context: Context, ignores?: VaultIgnores):
 
   return {
     service,
-    check(path, look) {
-      const active = compileScope(readScopeConfig(look, who));
+    check(path) {
+      const active = compileScope(readScopeConfig(context));
       return judgeScope(path, active, ignored);
     },
-    isArchived(path, look) {
+    isArchived(path) {
       const checked = normalizeCheckPath(path);
       if (!checked.clean) return false;
-      const archive = look ? readScopeConfig(look, who).archive : ensureCompiled().archive;
+      const archive = resolveArchiveFolder(context.setting(archiveFolder));
       return inArchive(checked.clean, archive);
     },
     dispose,
