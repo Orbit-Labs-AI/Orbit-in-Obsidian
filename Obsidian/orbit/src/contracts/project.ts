@@ -265,7 +265,7 @@ export const projectItem = on.item({
   name: { zh: "项目", en: "Project" }, icon: "folder", addLabel: { zh: "补充信息", en: "Add details" },
   fields: {
     name: on.field(f.name, { name: projectFields.name, in: "title", write: ({ key, revision }, name) => act(updateProject, { project: key, set: { name: name ?? "" } }, [revision]) }),
-    lead: on.field(f.lead, { name: projectFields.lead, in: "sentence", for: "team", chosen: true, empty: { zh: "负责人未知", en: "lead unknown" }, write: ({ key, revision }, lead) => act(setPeople, { project: key, set: { lead: lead ?? null } }, [revision]) }),
+    lead: on.field(f.lead, { name: projectFields.lead, in: "sentence", for: "team", chosen: true, empty: { zh: "尚未指定负责人", en: "no lead yet" }, write: ({ key, revision }, lead) => act(setPeople, { project: key, set: { lead: lead ?? null } }, [revision]) }),
     members: on.field(f.members, { name: projectFields.members, in: "facts", for: "team", chosen: true, write: ({ key }, members) => act(setPeople, { project: key, set: { members } }, []) }),
     folders: on.field(each(folder, projectLimits.folders, f.folders.says), { name: projectFields.folders, in: "facts", chosen: true, write: ({ key, revision }, { add, remove }) => act(connectProject, { project: key, folders: { ...add && { add }, ...remove && { remove } } }, [revision]) }),
     note: on.field(f.note, { name: projectFields.note, in: "facts", chosen: true, make: keyed(file => file), write: ({ key, revision }, note) => act(updateProject, { project: key, set: { note: note ?? null } }, [revision]) }),
