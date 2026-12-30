@@ -1,9 +1,18 @@
 <!-- markdownlint-disable MD033 MD041 -->
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hero-banner-en-dark.svg">
-    <img src="docs/assets/readme/hero-banner-en-light.svg" alt="Orbit in Obsidian: an Obsidian plugin for people and agents working together in Markdown notes" width="100%">
-  </picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/orbit-o-icon-night.svg">
+    <img src="docs/assets/readme/orbit-o-icon.svg" alt="Orbit" width="80" height="80">
+  </picture>&emsp;
+  <a href="https://github.com/Alphainfix/AlphainO"><img src="docs/assets/readme/alphaino-mark.svg" alt="AlphainO" width="80" height="80"></a>&emsp;
+  <a href="https://obsidian.md/"><img src="docs/assets/readme/obsidian-logo-gradient.svg" alt="Obsidian" width="80" height="80"></a>
+</p>
+
+<h1 align="center">Orbit in Obsidian</h1>
+
+<p align="center">
+  An Obsidian plugin for people and agents working together in Markdown notes<br>
+  AlphainO built in · One plugin, solo or team · Notes stay plain Markdown
 </p>
 
 <p align="center">
@@ -73,7 +82,7 @@ AlphainO is the agent that comes with Orbit. You can talk to it in the sidebar o
 </p>
 <!-- markdownlint-enable MD033 -->
 
-Search finds a passage by its words and by its meaning, so it turns up even when you describe it differently. The model for searching by meaning runs on your computer, once you have agreed to download it, and nothing is uploaded for the search. If you choose a model of a service instead, your search words and matching passages go to that service, again only after you agree. Phones and tablets search by words and names. On macOS and Windows, search also finds the words in pictures and on scanned PDF pages. The computer reads them with its own text recognition ([what Windows needs for it](docs/guide/find.md)), and the pictures are not uploaded for this.
+Search finds a passage by its words and by its meaning, so it turns up even when you describe it differently. The model for searching by meaning runs on your computer, once you have agreed to download it, and nothing is uploaded for the search. If you choose a model of a service instead, your search words and matching passages go to that service, again only after you agree. Phones and tablets search notes by words and names, and attachments by filename. On macOS and Windows, search also finds words in pictures and on scanned PDF pages, but does not match images by appearance. The computer reads them with its own text recognition ([what Windows needs for it](docs/guide/find.md)), and the pictures are not uploaded for this.
 
 For answers you use an API key of one of ten providers, among them Anthropic, OpenAI, Google and DeepSeek, or a model server of your own such as Ollama. On a computer, a ChatGPT (Codex), GitHub Copilot or Google AI Ultra subscription that you are signed in to with Pi works as well. Keys are kept in Obsidian's secret storage and never written into the vault.
 

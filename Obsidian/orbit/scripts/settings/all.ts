@@ -29,6 +29,12 @@ function describe(schema: JsonSchema, option: Setting): RegisterSetting["type"] 
     const { multiline, placeholder } = option.type as Setting["type"] & Pick<RegisterSetting["type"], "multiline" | "placeholder">;
     return { kind: "text", max: Number(schema.maxLength), ...multiline && { multiline }, ...placeholder && { placeholder } };
   }
+  if ("kind" in option.type && option.type.kind === "folder-templates") {
+    return {
+      kind: "folder-templates", max: Number(schema.maxProperties),
+      names: describe(schema.propertyNames as JsonSchema, option), of: describe(schema.additionalProperties as JsonSchema, option),
+    };
+  }
   if (schema.type === "array") return { kind: "list", of: describe(schema.items as JsonSchema, option), max: Number(schema.maxItems) };
   if (Array.isArray(schema.anyOf) && schema.anyOf.length === 2 && schema.anyOf[0]?.type === "string" && schema.anyOf[1]?.type === "null") {
     return { ...describe(schema.anyOf[0], option), nullable: true };

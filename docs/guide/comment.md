@@ -21,6 +21,8 @@ If Orbit can’t locate your selection, select it again in the editor or press *
 
 ## Find your comments again
 
+To keep margin comments open when idle on this device, go to **Writing and export**, open **Advanced settings** and turn off **Auto-collapse margin comments**. The button in the margin folds comments only temporarily.
+
 Run **Show comments in the sidebar** from the command palette or note menu. The sidebar follows the current note. On a phone it opens on the right. Mentions show the same names here, on folded cards in the margin and in the open thread.
 
 Whole-note threads come first, then passages in reading order, then passages Orbit couldn’t find. Each row shows the opening words, the passage, the latest comment, its author and time. Switch lists with the counts for **Open**, **Not sent yet**, **Resolved** and **Deleted**. Empty groups stay hidden, as does the switcher if only open threads are listed.

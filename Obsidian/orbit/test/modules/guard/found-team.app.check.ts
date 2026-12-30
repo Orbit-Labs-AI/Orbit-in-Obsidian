@@ -2,13 +2,11 @@
 import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { acquireProfileLease, openOrbitApp, OrbitAppSession, type OrbitAppSession as OrbitAppSessionType } from "../../e2e/app.ts";
 import { prepareProfile } from "../../../../orbit-collab-core/e2e/env.mjs";
-import { buildPlugin } from "../../../scripts/build.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import {
   CONTENT, checkCloneGitPrivacy, localChannel, pressSyncNow,
@@ -20,20 +18,14 @@ export const appParts = ["zh", "en"] as const;
 
 const { part: language, shots } = appCheckArgs(appParts);
 const zh = language === "zh";
-const orbitDir = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const tmpRoot = mkdtempSync(join(process.env.ORBIT_E2E_TMP ?? tmpdir(), "orbit-found-walk-"));
 const shotsRoot = shots ?? join(tmpRoot, "shots");
-const distDir = join(tmpRoot, "dist");
 const remoteRoot = join(tmpRoot, "remote");
 const remote = join(remoteRoot, "team.git");
 const home = join(tmpRoot, "home");
 
-mkdirSync(distDir, { recursive: true });
 mkdirSync(remoteRoot, { recursive: true });
 mkdirSync(home, { recursive: true });
-const files = await buildPlugin(orbitDir);
-for (const [name, data] of files) writeFileSync(join(distDir, name), data);
-process.env.ORBIT_APP_BUILD = distDir;
 
 const gitEnv = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 30_000 }).trim();
@@ -105,7 +97,7 @@ try {
     git(jRoot, "clone", "-q", "--branch", "main", remote, cloneVault);
     for (const [k, v] of [["user.name", "chenmo"], ["user.email", "chenmo@users.noreply.github.com"], ["commit.gpgSign", "false"], ["core.autocrlf", "false"]] as const) git(cloneVault, "config", k, v);
     mkdirSync(join(cloneVault, ".obsidian/plugins/orbit"), { recursive: true });
-    for (const name of files.keys()) writeFileSync(join(cloneVault, ".obsidian/plugins/orbit", name), readFileSync(join(distDir, name)));
+    for (const { name } of founder!.build.files) copyFileSync(join(founder!.pluginDir, name), join(cloneVault, ".obsidian/plugins/orbit", name));
     writeFileSync(join(cloneVault, ".obsidian/community-plugins.json"), JSON.stringify(["orbit"]));
     const appJsonPath = join(cloneVault, ".obsidian/app.json");
     const appJson = JSON.parse(existsSync(appJsonPath) ? readFileSync(appJsonPath, "utf8") : "{}");

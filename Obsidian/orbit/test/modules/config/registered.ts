@@ -1,4 +1,5 @@
 import { command, contract, flag, implement, list, one, operation, setting, shape, text, view, way, whole, type Module, type Setting, type Type } from "../../../src/kernel/index.ts";
+import { folderTemplates } from "../../../src/contracts/template.ts";
 import { screens } from "../../../src/ui/host.ts";
 
 const openTeamAccess = operation({ id: "fixture-access.open", feature: "fixture-access.open", name: { zh: "查看权限", en: "Open team access" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
@@ -12,7 +13,7 @@ export const teamModules: readonly Module[] = [
 
 type Row = { readonly id: string; readonly page: string; readonly group: string; readonly type: { readonly kind: string; readonly options?: any; readonly min?: number; readonly max?: number } } & Record<string, unknown>;
 const typed = ({ kind, options, min = 0, max = 200 }: Row["type"]): Type<any> =>
-  kind === "flag" ? flag() : kind === "one" ? one(options) : kind === "whole" ? whole(min, max) : kind === "list" ? list(text(200), max) : text(max);
+  kind === "folder-templates" ? folderTemplates.type : kind === "flag" ? flag() : kind === "one" ? one(options) : kind === "whole" ? whole(min, max) : kind === "list" ? list(text(200), max) : text(max);
 /** The settings of a module as the register holds them, declared with the kernel's own words. */
 export const registered = (register: readonly unknown[], module: string): Setting[] => (register as readonly Row[]).filter(({ id }) => id.startsWith(module + "."))
     .map(({ replaces: _, page, group, ...row }) => setting({ ...row, at: `${page}/${group}`, type: typed(row.type) } as never) as Setting);

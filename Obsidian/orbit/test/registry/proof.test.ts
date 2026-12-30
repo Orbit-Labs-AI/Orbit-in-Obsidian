@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { readTests } from "../../scripts/registry/check.ts";
 import { loadProof, proofOf, type ProofTree } from "../../scripts/registry/proof.ts";
 import type { FeatureId } from "../../scripts/registry/types.ts";
-import type { Kept } from "../../scripts/test-round.ts";
+import { isGood, joinShares, type Kept } from "../../scripts/test-round.ts";
 import type { CaseVerdict, Verdict } from "../../scripts/test-run.ts";
 
 const own = (path: string) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
@@ -53,7 +53,7 @@ test("one failed case that carries the id blocks proof even when another carryin
     verdictOf("test/a.test.ts", [{ id: "demo.across", result: "passed" }]),
     verdictOf("test/b.test.ts", [{ id: "demo.across", result: "failed" }], { status: "fail" }),
   ]), tree(["test/a.test.ts", "test/b.test.ts"]));
-  assert.deepEqual(across.errors, []);
+  assert.match(across.errors.join("\n"), /failed.*b\.test\.ts/);
   assert.equal(across.prove("demo.across" as FeatureId, ["test/a.test.ts", "test/b.test.ts"]), false);
 });
 
@@ -96,6 +96,19 @@ test("a round of another commit, a dirty round or a dirty checked tree is an err
 
   const dirtyTree = proofOf(keptOf(files), tree(["test/a.test.ts"], { clean: false, changes: ["Obsidian/orbit/src/module/a.ts"] }));
   assert.match(dirtyTree.errors.join("\n"), /checked tree is not clean: Obsidian\/orbit\/src\/module\/a\.ts/);
+});
+
+test("filling a missing share does not clear a failure in an untagged file", () => {
+  const files = ["test/red.test.ts", "test/missing.test.ts"];
+  const missing = keptOf([verdictOf(files[0]!, [], { status: "fail" })], { unjudged: [files[1]!] });
+  const repaired = keptOf([verdictOf(files[1]!)]);
+  const round = joinShares([missing, repaired], files);
+  assert.deepEqual(round.unjudged, []);
+  assert.equal(isGood(round), false);
+  assert.match(proofOf(round, tree(files)).errors.join("\n"), /failed.*red\.test\.ts/);
+  const allGreen = joinShares([keptOf([verdictOf(files[0]!)]), repaired], files);
+  assert.equal(isGood(allGreen), true);
+  assert.deepEqual(proofOf(allGreen, tree(files)).errors, []);
 });
 
 test("a round missing a share, judging less than every file, carrying an unknown file or lacking tagged results is an error", () => {
@@ -254,7 +267,7 @@ test("the runner keeps for each file which tagged cases passed, failed or were s
     { id: "demo.todo", result: "skipped" },
   ]);
   const proof = loadProof(root, join(root, "out"));
-  assert.deepEqual(proof.errors, []);
+  assert.match(proof.errors.join("\n"), /failed.*tagged\.test\.ts/);
   const { tests } = readTests([{ testFile: "test/tagged.test.ts", source }], proof.prove);
   assert.deepEqual(Object.fromEntries(tests), {
     "demo.cancelled": "named",

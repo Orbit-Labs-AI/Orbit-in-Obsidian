@@ -26,6 +26,7 @@ import {
   type Revision,
   type Explained,
   type SettingConflict as KernelSettingConflict,
+  type Says as KernelSays,
   type Sample,
   type Type,
 } from "../kernel/index.ts";
@@ -103,12 +104,12 @@ export type ListType<Item = string> = {
   readonly _type?: readonly Item[];
 };
 
-export type SettingType<T = any> =
+export type SettingType<T = Json> =
   [T] extends [boolean] ? FlagType
   : [T] extends [number] ? WholeType
   : [T] extends [string] ? (string extends T ? TextType : OneType<Readonly<Record<T, Name>>>)
-  : [T] extends [readonly (infer Item)[]] ? ListType<Item>
-  : FlagType | WholeType | TextType | OneType | ListType;
+  : [T] extends [readonly (infer Item extends Json)[]] ? ListType<Item>
+  : FlagType | WholeType | TextType | OneType | ListType<Json>;
 
 export const flag = (): FlagType => ({ kind: "flag" });
 
@@ -139,7 +140,7 @@ export const places = {
   features: [],
   sync: ["method", "protection", "git"],
   files: ["file-list", "file-list-more", "search", "search-more", "folders", "into-notes"],
-  writing: ["everyday", "comments", "reviews", "citations", "card-look", "card-x", "card-load", "diagrams", "export"],
+  writing: ["everyday", "comments", "reviews", "citations", "card-look", "card-x", "card-load", "diagrams", "templates", "export"],
   notify: ["banners", "kinds", "tuning"],
   agents: ["answers", "starting", "chat", "runs"],
   github: ["connection"],
@@ -192,13 +193,7 @@ export interface Page {
   readonly groups: readonly Group[];
 }
 
-export type Says<T> =
-  0 extends 1 & T ? Readonly<Record<string, Name | undefined>>
-  : [T] extends [boolean] ? { readonly on: Name; readonly off: Name }
-  : [T] extends [string] ? (string extends T ? { readonly some: Name; readonly none?: Name } : { readonly [Option in T]: Name })
-  : [T] extends [string | null] ? { readonly some: Name; readonly none: Name; readonly undecided: Name }
-  : [T] extends [number] ? { readonly some: Name; readonly none?: Name }
-  : { readonly none: Name; readonly one: Name; readonly some: Name };
+export type Says<T> = Json extends T ? Readonly<Record<string, Name | undefined>> : KernelSays<T>;
 
 export interface Shown<T> {
   readonly at: Place;
@@ -208,7 +203,7 @@ export interface Shown<T> {
   readonly first?: number;
 }
 
-export interface Setting<T = any> {
+export type Setting<T = Json> = Partial<Shown<T>> & {
   readonly kind: "setting";
   readonly id: string;
   readonly feature: Feature;
@@ -220,11 +215,6 @@ export interface Setting<T = any> {
   readonly for: "team" | "person" | "device";
   readonly private?: true;
   readonly level: "main" | "advanced";
-  readonly at?: Place;
-  readonly order?: number;
-  readonly says?: Says<T>;
-  readonly short?: Name;
-  readonly first?: number;
   readonly words?: readonly Name[];
   readonly when?: When;
   readonly optionWhen?: Readonly<Record<string, When>>;
@@ -238,18 +228,18 @@ export interface Setting<T = any> {
   readonly replaces?: readonly (OldKey | { readonly key: string; readonly read?: (old: Json) => T | undefined })[];
   readonly fromOld?: (old: Json) => T | undefined;
   readonly agent?: "may" | "asks";
-}
+};
 
 type ValueOfType<S> =
   S extends FlagType ? boolean
   : S extends WholeType ? number
   : S extends OneType<infer O> ? keyof O & string
   : S extends TextType ? string
-  : S extends ListType<infer Item> ? readonly Item[]
+  : S extends ListType<infer Item extends Json> ? readonly Item[]
   : never;
 
 export function setting<
-  const S extends FlagType | WholeType | TextType | OneType | ListType,
+  const S extends SettingType,
   const M extends { readonly id: string; readonly feature: Feature },
 >(
   spec: Omit<Setting<ValueOfType<S>>, "kind" | "type" | "normal"> & {
@@ -353,7 +343,7 @@ export interface SettingsWatch {
   readonly form: "computer" | "phone";
   readonly carrier?: "git" | "obsidian-sync" | null;
   readonly signal: AbortSignal;
-  setting<T>(of: Setting<T>): T;
+  setting<T extends Json>(of: Setting<T>): T;
   explain<T>(of: Setting<T>): SettingExplain<T>;
   settings(of: readonly Setting[], show: () => void): Stop;
   modules(show: (all: readonly ModuleState[]) => void): Stop;
@@ -394,7 +384,7 @@ export type Cause =
     }
   | { readonly ask: { readonly id: string }; readonly looks: Name };
 
-export const because = <T>(
+export const because = <T extends Json>(
   of: Setting<T>,
   is: readonly NoInfer<T>[] | "some",
   to: NoInfer<T> | null,
@@ -402,8 +392,8 @@ export const because = <T>(
   fix: Name,
 ): Cause => ({
   setting: of,
-  is: is as readonly Json[] | "some",
-  to: to as Json,
+  is,
+  to,
   says,
   fix,
 });
@@ -422,7 +412,7 @@ export interface Moved {
 }
 
 export type Found =
-  | { readonly kind: "setting"; readonly of: Setting & Shown<any> }
+  | { readonly kind: "setting"; readonly of: Setting & Shown<Json> }
   | { readonly kind: "module"; readonly module: string }
   | { readonly kind: "page"; readonly page: PageId }
   | { readonly kind: "command"; readonly way: { readonly id: string } }
