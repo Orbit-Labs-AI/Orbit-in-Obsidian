@@ -10,7 +10,8 @@ import { blockEmbedAt } from "../../../src/shared/markdown/link-line.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { goes, linesOf, type AnyWay, type Offers } from "../../../src/ui/shell/ways.ts";
-import { onEngine } from "../docmodel/desk.ts";
+import { onEngine, registered } from "../docmodel/desk.ts";
+import { pagePrivacy } from "../../../src/contracts/document.ts";
 import { MoveDesk, old, target } from "./desk.ts";
 
 const texts: Record<string, string> = {
@@ -116,8 +117,8 @@ test("the show dialog asks in which note a block is shown and offers a live embe
 const hostText = "Before.\n\n![[Source#^coast]]\n\nAfter.\n";
 const original = "Title.\n\nA **wave**. ^coast\n\nEnd.\n";
 
-async function editing(t: TestContext, language: "en" | "zh" = "en") {
-  const desk = await new MoveDesk().begin({ [old]: original, [target]: hostText });
+async function editing(t: TestContext, language: "en" | "zh" = "en", notes: Record<string, string> = { [old]: original, [target]: hostText }) {
+  const desk = await new MoveDesk().begin(notes);
   t.after(() => desk.close());
   const dom = domHost(), stop = new AbortController();
   t.after(() => { stop.abort(); dom.dispose(); });
@@ -136,7 +137,8 @@ async function editing(t: TestContext, language: "en" | "zh" = "en") {
       await draw(frame, orbit.me);
     },
   };
-  const at = blockEmbedAt(hostText, hostText.indexOf("![["));
+  const reading = notes[target]!;
+  const at = blockEmbedAt(reading, reading.indexOf("![["));
   assert.ok(at);
   const menu = linesOf(offers, entries, "editor-embed", { file: target, at }, async (way, about) => {
     const go = goes(offers, way, about);
@@ -228,5 +230,98 @@ for (const refused of ["changed source", "changed host", "read-only source"] as 
     assert.deepEqual(desk.texts(), before);
     if (live) assert.equal(live.text, "New opening.\n\n" + original.replace("A **wave", "One **wave"));
     assert.equal((errors[0] as Refusal)?.code, refused === "read-only source" ? "forbidden" : "changed");
+  });
+}
+
+test("a shared embed must not turn a private note into an editable original", { tags: ["compose.edit-through"] }, async t => {
+  const path = "Private/Source.md";
+  const notes = { [path]: original, [target]: hostText.replace("Source#", "Private/Source#") };
+  assert.equal(pagePrivacy({ kind: "solo" }, path), "private");
+  assert.equal(pagePrivacy({ kind: "solo" }, target), "shared");
+  const { desk, open, press, type, el } = await editing(t, "en", notes);
+  const field = await open().catch((error: unknown) => {
+    assert.ok(error instanceof Refusal);
+    return null;
+  });
+  if (field) {
+    type(field, "Changed from the shared note.");
+    await press("Save original");
+  }
+  assert.deepEqual(desk.texts(), notes);
+  assert.equal(el.querySelectorAll("textarea").length, 0);
+});
+
+test("after a rename, another note at the same path with the same text is not the original", { tags: ["compose.edit-through"] }, async t => {
+  const { desk, open, press, type, stop } = await editing(t);
+  const first = await registered(desk, old);
+  const field = await open();
+  type(field, "Only for the first note.");
+  await desk.move(old, "Archive/Source.md");
+  desk.pages.files.set(old, original);
+  await desk.fileChanged(old, "created");
+  const second = await registered(desk, old);
+  assert.notEqual(first.file, second.file);
+  const before = desk.texts();
+  await press("Save original");
+  assert.deepEqual(desk.texts(), before);
+  assert.equal(stop.signal.aborted, false);
+  assert.equal(field.value, "Only for the first note.");
+});
+
+test("a missing source after typing leaves the draft editable and a retry uses the same version", { tags: ["compose.edit-through"] }, async t => {
+  const { desk, open, press, type, stop } = await editing(t, "zh");
+  const field = await open();
+  type(field, "别丢这一句。");
+  desk.pages.files.delete(old);
+  await press("保存原文");
+  assert.equal(stop.signal.aborted, false);
+  assert.equal(field.value, "别丢这一句。");
+  assert.equal(field.readOnly, false);
+  assert.deepEqual(desk.texts(), { [target]: hostText });
+  desk.pages.files.set(old, original.replace("A **wave**.", "Different."));
+  const before = desk.texts();
+  type(field, "再添一句。");
+  await press("保存原文");
+  assert.equal(field.value, "再添一句。");
+  assert.equal(stop.signal.aborted, false);
+  assert.deepEqual(desk.texts(), before);
+});
+
+test("a source block named twice cannot be opened for editing", { tags: ["compose.edit-through"] }, async t => {
+  const { desk, open } = await editing(t);
+  desk.pages.files.set(old, original + "\nAnother block. ^coast\n");
+  const before = desk.texts();
+  await assert.rejects(open(), { code: "unsure" });
+  assert.deepEqual(desk.texts(), before);
+});
+
+test("saving an untouched original reports no conflict and leaves no edit to undo", { tags: ["compose.edit-through"] }, async t => {
+  const { desk, el, open, press, errors } = await editing(t);
+  await open();
+  const save = [...el.querySelectorAll("button")].find(button => button.textContent?.trim().startsWith("Save original"));
+  assert.ok(save);
+  if (!save.disabled && save.getAttribute("aria-disabled") !== "true") await press("Save original");
+  assert.deepEqual(errors.map(error => (error as Refusal).code), []);
+  assert.equal((await desk.list()).works.length, 0);
+  assert.deepEqual(desk.texts(), { [old]: original, [target]: hostText });
+});
+
+for (const changed of [old, target]) {
+  test(`a second device changing ${changed} during save leaves the editor open`, { tags: ["compose.edit-through"] }, async t => {
+    const { desk, open, press, type, stop } = await editing(t);
+    const field = await open();
+    type(field, "Not for another reader.");
+    const remote = changed === old ? original.replace("A **wave**.", "Another wave.") : hostText.replace("Source#", "Other#");
+    desk.pages.meanwhile = (moment, path) => {
+      if (moment !== "decided" || path !== old) return;
+      desk.pages.meanwhile = () => {};
+      desk.pages.outside(changed, remote);
+    };
+    await press("Save original");
+    assert.equal(desk.texts()[changed], remote);
+    assert.equal(desk.texts()[old], changed === old ? remote : original);
+    assert.equal(stop.signal.aborted, false);
+    assert.equal(field.value, "Not for another reader.");
+    assert.equal(field.readOnly, false);
   });
 }
