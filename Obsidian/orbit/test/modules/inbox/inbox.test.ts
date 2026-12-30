@@ -17,7 +17,7 @@ import { proofStandIn } from "../../../src/shared/record-proof.ts";
 import { Device as InTeam, only, taskModules } from "../task/fixture.ts";
 
 const HOUR = 3_600_000;
-const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: on => on.startsWith("file:") ? "Harbour guide" : null }) }) };
+const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: on => on.startsWith("file:") ? "Harbour guide" : null, identity: { author: wrote => wrote.by?.person ?? null, proof: proofStandIn("proven") } }) }) };
 const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
 const messaging: Module = { of: messageModule, load: () => import("../../../src/modules/message/index.ts") };
 const modules = [...taskModules, comment, inbox];

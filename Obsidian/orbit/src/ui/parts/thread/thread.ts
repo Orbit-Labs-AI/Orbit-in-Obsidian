@@ -29,6 +29,8 @@ export type ThreadAuthor = {
   readonly left?: boolean | undefined;
   /** Shows who that is. */
   readonly onOpen?: (() => unknown) | undefined;
+  /** Quiet provenance mark shown directly behind the name. */
+  readonly mark?: Child | undefined;
 };
 
 export type ThreadStepItem = {
@@ -478,7 +480,8 @@ export const Thread = component({
       createElement("span", { ...part("who"), id: authorId },
         author.onOpen
           ? createElement("button", { ...part("who-btn"), type: "button", "aria-haspopup": "dialog", onClick: run(() => author.onOpen!()) }, markOf(author))
-          : markOf(author)),
+          : markOf(author),
+        author.mark),
       streaming
         ? span("writing", say("writing"))
         : entry.at !== undefined && span("time", createElement(Time, { at: entry.at })),

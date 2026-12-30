@@ -4,7 +4,9 @@ import { comments, openThread, threads, type CommentKey, type ThreadKey } from "
 import { act, items, openItem, type Act, type ItemData } from "../../contracts/detail.ts";
 import { canRegisterPath, excludedFolders, fileRegister, pagePrivacy, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import type { About, AnyCollection, By, Context, Event, Eye, Key, Look, Stay } from "../../kernel/index.ts";
+import type { About, AnyCollection, Context, Event, Eye, Key, Look, Stamp, Stay } from "../../kernel/index.ts";
+import { authorOf } from "../../shared/author.ts";
+import { creditedPerson } from "../../shared/record-credit.ts";
 import { shortLine } from "../../shared/whole-text.ts";
 
 export type Row = Readonly<Record<string, unknown>> & { readonly $: About };
@@ -70,8 +72,13 @@ export class Things {
     const file = kindOf(key) === "file" ? this.#register?.code?.about(key as FileKey, look) : undefined;
     return file && file.is !== "unknown" ? file.path : null;
   }
-  /** Alone there is nobody else: what another ID has done here was done on another device of the same person. */
-  by({ person, agent }: By): NonNullable<Happened["by"]> { return { person: this.#context.workspace.kind === "solo" || this.isMine(person) ? this.#context.me : person, agent: agent?.id ?? null }; }
+  /** Alone there is nobody else: what another ID has done here was done on another device of the same person. In a team what nobody has proven is nobody’s. */
+  by(stamp: Stamp): Happened["by"] {
+    const { me, workspace: { kind: workspace } } = this.#context, author = authorOf(stamp);
+    const person = creditedPerson(stamp, { workspace, private: this.#context.isPrivateAct(stamp.act), identity: this.#identity?.code });
+    return author && person ? { person: workspace === "solo" || this.isMine(person) ? me : person, agent: author.agent?.id ?? null } : null;
+  }
+  #isOwn(by: Happened["by"]): boolean { return by !== null && !by.agent && this.isMine(by.person); }
 
   /** Under which project an item stands, by way of everything that it is a part of. */
   #project(look: Seen, row: Row): string | null {
@@ -117,9 +124,9 @@ export class Things {
   }
   /** Somebody else or an agent did it to something that he made or that names him; a comment also concerns whoever has the thread or the item under it. */
   concerns(look: Seen, of: AnyCollection, row: Row | undefined, by: Happened["by"]): boolean {
-    if (!row || !by || !by.agent && this.isMine(by.person)) return false;
+    if (!row || !by || this.#isOwn(by)) return false;
     const thread = of === comments ? this.#row(look, row["thread"]) : of === threads ? row : undefined;
-    return [row, thread, thread && this.#row(look, thread["on"])].some(one => one && (Boolean(one.$.made.by && !one.$.made.by.agent && this.isMine(one.$.made.by.person)) || [...this.#mine].some(id => holds({ ...one, $: null }, id))));
+    return [row, thread, thread && this.#row(look, thread["on"])].some(one => one && (this.#isOwn(this.by(one.$.made)) || [...this.#mine].some(id => holds({ ...one, $: null }, id))));
   }
 }
 /** A comment opens where it stands in its thread, everything else as the item that it is. */

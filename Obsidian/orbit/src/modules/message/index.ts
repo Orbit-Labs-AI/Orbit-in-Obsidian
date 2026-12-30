@@ -8,7 +8,7 @@ import { followWithdrawnRequests } from "./asking.ts";
 import { messagesKindCode } from "./blocks.ts";
 import { boardView } from "./board.ts";
 import { composeDialog } from "./compose.ts";
-import { messageItemCode } from "./item.ts";
+import { messageItemCode, messageProofPart } from "./item.ts";
 import { oldMessages } from "./old.ts";
 import { readOps } from "./read.ts";
 import { waitingMessages } from "./waiting.ts";
@@ -50,6 +50,7 @@ export default implement(messageModule, context => {
       "message.old": oldMessages(context),
       "message.board": boardView(deps),
       "message.item": messageItemCode(deps),
+      "message.proof": messageProofPart(deps),
       "message.new": composeDialog(deps),
       "message.waiting": waitingMessages(deps),
     },
