@@ -27,6 +27,8 @@ PDF export reads your saved layout and format options from `orbit-pdf/data.json`
 
 When Orbit is awake in a vault with earlier records, run **Review legacy plugins** to open **Switch Orbit plugins**, press **Check only**, review the counts, and then press **Import records** (or **Stop import** to pause); press **Import old drafts on this device** to recover unsent drafts without overwriting newer ones. Recognized Orbit records in `Orbit/` are also copied once into `Orbit-Ob/` while unrelated notes in `Orbit/` stay untouched, and existing `orbit-decision` and `orbit-choice` blocks keep rendering without rewriting your notes.
 
+If you import a shared note on more than one device, keep it at the same path until the devices sync. Renaming it on just one device during the import can leave two note keys and conflicting references.
+
 ## What needs you
 
 Choose **Import old drafts on this device** to see which settings, sidebars, tabs and unsent items still need attention in the old version. Orbit does not send anything from a queue.
