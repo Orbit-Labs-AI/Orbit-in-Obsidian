@@ -1,5 +1,5 @@
 import type { Answer } from "../../contracts/metrics.ts";
-import { ActionRow, Disclosure, fill, h, LoadingState, Metric, sentence, type State, type Words } from "../../ui/index.ts";
+import { ActionRow, Disclosure, fill, h, LoadingState, Metric, Native, sentence, type State, type Words } from "../../ui/index.ts";
 import { together, valueOf, type Seen, type Widget } from "./widget.ts";
 import { isFigure, type FigureWidget } from "./widgets/figures.ts";
 import { standingLine } from "./widgets/overview.ts";
@@ -74,6 +74,14 @@ export function front(place: string, widgets: readonly Widget[], seenBy: SeenBy,
       })),
       some(seen, main) ? trace(main, seen, annual, table, change) : sentence(words.later, {}, "side"),
     ],
+    overview && now && h(Native, { key: "overview-tune", mount: (el: HTMLElement) => {
+      el.hidden = true;
+      const line = (el.nextElementSibling?.classList.contains("orbit-disclosure")
+        ? el.nextElementSibling
+        : el.parentElement?.querySelector(".orbit-disclosure"))?.querySelector<HTMLElement>(".orbit-disclosure-line");
+      line?.style.setProperty("--orbit-side", "var(--orbit-text)");
+      line?.style.setProperty("--orbit-soft", "var(--orbit-ink)");
+    } }),
     overview && now && h(Disclosure, {
       place: `${place}.details`, label: ["现在的情况和每日明细", "Overview and daily details"],
       folds: [{ id: "details", says: standingLine(now), draw: () => [overview.draw(now), details && daily?.draw(details)] }],

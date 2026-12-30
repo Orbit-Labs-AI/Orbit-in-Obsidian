@@ -12,15 +12,15 @@
     font-size: var(--orbit-text);
   }
 
-  .orbit-page-body:has(> .orbit-page-main > .orbit-thread[data-look="exchange"]) {
+  .orbit-page-body:has(.orbit-thread[data-look="exchange"]) {
     align-content: stretch;
   }
 
-  .orbit-page-main > .orbit-thread[data-look="exchange"] > .orbit-thread-stream {
+  .orbit-thread[data-look="exchange"] > .orbit-thread-stream {
     flex: 1 0 auto;
   }
 
-  .orbit-page-main > .orbit-thread[data-look="exchange"] > .orbit-thread-stream:has(> .orbit-empty-state) {
+  .orbit-thread[data-look="exchange"] > .orbit-thread-stream:has(> .orbit-empty-state) {
     display: flex;
     flex-direction: column;
     justify-content: end;
@@ -38,35 +38,28 @@
     display: contents;
   }
 
-  .orbit-chat-writing > .orbit-composer > :not(.orbit-composer-foot) {
-    grid-column: 1 / -1;
-  }
-
-  .orbit-chat-writing > .orbit-composer > .orbit-composer-foot {
-    grid-area: 4 / 3;
+  .orbit-chat-writing .orbit-composer-foot {
+    grid-area: 5 / 3;
     padding: 4px 0;
   }
 
   .orbit-chat-clip {
-    grid-area: 4 / 1;
+    grid-area: 5 / 1;
     /* What is mounted here measures itself by this width. */
     inline-size: var(--orbit-target);
   }
 
-  .orbit-chat-writing > .orbit-chat-line {
-    grid-area: 4 / 2;
-    min-inline-size: 0;
-    margin: 0;
+  .orbit-chat-line {
+    grid-area: 5 / 2;
   }
 
-  .orbit-chat-line .orbit-unfolding-action {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
+  .orbit-chat-line:has(.orbit-action-row) {
+    grid-area: 1 / 1 / 2 / -1;
+    margin-block-end: 16px;
   }
 
   .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern {
     display: inline-flex;
-    flex-wrap: nowrap;
     align-items: center;
     gap: 2px;
     max-inline-size: 100%;

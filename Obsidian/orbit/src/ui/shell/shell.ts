@@ -318,6 +318,7 @@ export class Shell extends Component {
     const moved = () => { this.#layout.value += 1; this.#syncSurface(); };
     this.registerEvent(app.workspace.on("layout-change", moved));
     this.registerEvent(app.workspace.on("active-leaf-change", moved));
+    this.registerEvent(app.workspace.on("resize", moved));
     if (!Platform.isMobile) this.#entry(this.#plugin.addStatusBarItem());
     life.own(() => { commands.show([]); for (const declared of [...this.#fences.keys()]) this.#fence(declared, false); });
     life.effect(() => { commands.show(this.#ways.value, this.host.language.value); });
