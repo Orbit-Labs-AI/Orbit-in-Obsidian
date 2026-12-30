@@ -8,7 +8,8 @@ import {
 } from "../../../src/contracts/lifecycle.ts";
 import { pathRules, type PathRule } from "../../../src/contracts/reference.ts";
 import { createTask, finishTask, restoreTask, tasks } from "../../../src/contracts/task.ts";
-import { contract, digest, give, implement, offer, Refusal, undo, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { contract, digest, give, implement, offer, Refusal, undo, updateSettings, type Module, type Rec, type Setup } from "../../../src/kernel/index.ts";
+import { canBringBack } from "../../../src/modules/lifecycle/back.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
@@ -467,4 +468,27 @@ test("Undo after a failed delete move of a renamed note does not bring a copy ba
   await world.run();
   assert.equal(vault.textOf(renamed), body);
   assert.equal(vault.has(path), false, "Undo must not create a new note at the old path of a renamed note");
+});
+
+test("canBringBack: only in the archive or with an unreturned move of that path", { tags: ["lifecycle.restore"] }, () => {
+  const moveRec = (fields: Record<string, unknown>) => ({ ticket: "t1", folder: false, along: [], taken: [], path: "Notes/a.md", destination: "Archive/Notes/a.md", ...fields }) as unknown as Rec<typeof moves>;
+  const outcomeRec = (fields: Record<string, unknown>) => ({ state: "applied", destination: "Archive/Notes/a.md", left: [], back: [], ...fields }) as unknown as Rec<typeof outcomes>;
+  const decide = (path: string, archive: string, row?: Rec<typeof moves>, outcome?: Rec<typeof outcomes>) =>
+    canBringBack(path, archive, row ? [row] : [], () => outcome);
+  assert.equal(decide("Notes/a.md", "Archive"), false);
+  assert.equal(decide("Archive/Notes/a.md", "Archive"), true);
+  assert.equal(decide("archive/notes/A.md", "Archive"), true);
+  assert.equal(decide("Archive-2/Notes/a.md", "Archive"), false);
+  const open = moveRec({}), applied = outcomeRec({});
+  assert.equal(decide("Notes/a.md", "Archive", open, applied), true);
+  assert.equal(decide("Archive/Notes/a.md", "Archive", open, applied), true);
+  assert.equal(decide("Notes/a.md", "Archive", open, outcomeRec({ state: "returned" })), false);
+  assert.equal(decide("Notes/a.md", "Archive", open, outcomeRec({ back: ["Notes/a.md"] })), false);
+  const folder = moveRec({ folder: true, path: "Notes/dir", destination: "Archive/Notes/dir", along: [{ path: "Notes/dir/a.md", to: "Archive/Notes/dir/a.md" }, { path: "Notes/dir/b.md", to: "Archive/Notes/dir/b.md" }] });
+  const partial = outcomeRec({ destination: "Archive/Notes/dir", back: ["Notes/dir/a.md"] });
+  assert.equal(decide("Notes/dir", "Archive", folder, partial), true);
+  assert.equal(decide("Notes/dir/a.md", "Archive", folder, partial), false);
+  assert.equal(decide("Notes/dir/b.md", "Archive", folder, partial), true);
+  const bothBack = outcomeRec({ destination: "Archive/Notes/dir", back: ["Notes/dir/a.md", "Notes/dir/b.md"] });
+  assert.equal(decide("Notes/dir", "Archive", folder, bothBack), false);
 });

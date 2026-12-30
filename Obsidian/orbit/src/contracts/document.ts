@@ -451,7 +451,7 @@ export const documentModule = contract({
     touching(createNote, ({ path }, folderOf) => [{ does: "create", path: folderOf(path ?? "") }]),
     command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
     newNoteDialog,
-    way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
+    way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2", menuGroup: 2, menuOrder: 20 }),
     give(managedNotes, { id: "document.notes", feature: "document.agent-create-update", data: {} }),
     give(oldKinds, { id: "document.old", feature: "document.move-tracking", data: { feature: "document.move-tracking" }, order: -100 }),
     give(privacy, { id: "document.privacy", feature: "document.move-tracking", data: {} }),

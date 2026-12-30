@@ -6,7 +6,7 @@ import {
 import { digest, files, type Context, type Stamp, type Eye, type Origin, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { pathKey } from "./attachments.ts";
 import type { OutcomeEntry } from "./move.ts";
-import { approvedFiles } from "./members.ts";
+import { approvedFiles, resolvedMembers } from "./members.ts";
 import { wasRenamedElsewhere } from "./move.ts";
 import { changed, planAction, type PlannedRoot, type PlanDeps } from "./plan.ts";
 
@@ -16,6 +16,31 @@ export interface BackDeps extends PlanDeps {
 }
 
 const contents = (evidence: string) => evidence.slice(0, evidence.lastIndexOf(":"));
+
+export function canBringBack(
+  path: string,
+  archive: string,
+  rows: Iterable<Rec<typeof moves>>,
+  outcomeOf: (ticket: Rec<typeof moves>["ticket"]) => Rec<typeof outcomes> | undefined,
+): boolean {
+  if (inArchive(path, archive)) return true;
+  const key = pathKey(path);
+  for (const row of rows) {
+    const outcome = outcomeOf(row.ticket);
+    if (outcome?.state === "returned") continue;
+    const back = outcome?.back ?? [], dest = outcome?.destination ?? row.destination;
+    if (!row.folder) {
+      if (!back.includes(row.path) && (pathKey(row.path) === key || (dest && pathKey(dest) === key))) return true;
+      continue;
+    }
+    const members = resolvedMembers(row, outcome);
+    if ((pathKey(row.path) === key || (dest && pathKey(dest) === key)) && (!outcome || members.some(item => !back.includes(item.path)))) return true;
+    for (const item of members) {
+      if (!back.includes(item.path) && (pathKey(item.path) === key || (item.to && pathKey(item.to) === key))) return true;
+    }
+  }
+  return false;
+}
 
 export function approvedReturn(context: Pick<Context, "device" | "me">, stamp: Stamp | null) {
   return stamp?.device === context.device && stamp.by?.person === context.me;

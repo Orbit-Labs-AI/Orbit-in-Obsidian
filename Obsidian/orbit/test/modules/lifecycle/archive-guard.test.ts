@@ -183,3 +183,34 @@ for (const action of ["restore", "undo"] as const) {
     assert.equal(has(path), false);
   });
 }
+
+test("the file menu offers archive or restore by what there is to bring back, and never both", { tags: ["lifecycle.archive", "lifecycle.restore"] }, async t => {
+  const { linesOf } = await import("../../../src/ui/shell/ways.ts");
+  const { ways: waysPoint } = await import("../../../src/kernel/index.ts");
+  const { archiveDialog, deleteDialog, restoreDialog } = await import("../../../src/contracts/lifecycle.ts");
+  const { world, orbit, has } = await createGuardedVault(t);
+  await world.finish(orbit.part(lifecycleModule.id).start());
+  let entries: readonly import("../../../src/ui/shell/ways.ts").AnyWay[] = [];
+  orbit.me.items(waysPoint, items => { entries = items.filter(item => item.id === "lifecycle.archive-menu" || item.id === "lifecycle.restore-file"); });
+  const offers = {
+    orbit, dialogs: [archiveDialog, deleteDialog, restoreDialog].map(what => ({ module: "lifecycle", what })),
+    open: async () => {},
+  };
+  const shown = (target: string) => linesOf(offers, entries, "file", { path: target }, () => {}).map(line => line.id);
+  assert.ok(has(path));
+  assert.deepEqual(shown(path), ["lifecycle.archive-menu"]);
+
+  await world.finish(orbit.me.call(ensureFile, { path }));
+  const preview = (await world.finish(orbit.me.call(impact, { action: "archive", path }))).out;
+  await world.finish(orbit.me.call(archiveNote, { path, stamp: preview.stamp }, { expect: preview.expect }));
+  await world.run();
+  assert.equal(has(archived), true);
+  assert.deepEqual(shown(archived), ["lifecycle.restore-file"]);
+  assert.deepEqual(shown(path), ["lifecycle.restore-file"]);
+
+  const back = (await world.finish(orbit.me.call(impact, { action: "restore", path: archived }))).out;
+  await world.finish(orbit.me.call(restoreNote, { path: archived, stamp: back.stamp }, { expect: back.expect }));
+  await world.run();
+  assert.equal(has(path), true);
+  assert.deepEqual(shown(path), ["lifecycle.archive-menu"]);
+});
