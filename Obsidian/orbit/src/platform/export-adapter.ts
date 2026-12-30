@@ -20,7 +20,7 @@ import {
 
 import { createMarkdownPlace, type PackMarkdown, type MarkdownPlace } from "./markdown-place.ts";
 import { resolveLinkPath } from "./services/links.ts";
-import type { ExportExtension, ExportFolder } from "./export-files.ts";
+import { guardedExportVault, type ExportExtension, type ExportFolder } from "./export-files.ts";
 import { createMobilePdfBackend, type MobilePdfBackend } from "./mobile-pdf.ts";
 
 export type { MobilePdfBackend } from "./mobile-pdf.ts";
@@ -288,7 +288,7 @@ class LifetimeBridge implements ExportRenderLifetime {
   }
 }
 
-export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => string): ExportHostAdapter {
+export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => string, checkCreation: (path: string) => void): ExportHostAdapter {
   const app = plugin.app;
   const vault = app.vault as unknown as App["vault"] & VaultInternals;
   const appInternals = app as unknown as AppInternals;
@@ -354,7 +354,7 @@ export function createObsidianExportAdapter(plugin: Plugin, paperLocale: () => s
     availability,
     desktop: loadDesktop,
     mobilePdf: loadMobilePdf,
-    markdownPlace: pack => createMarkdownPlace(loadDesktop, app.vault, pack),
+    markdownPlace: pack => createMarkdownPlace(loadDesktop, guardedExportVault(app.vault, checkCreation), pack),
     paperLocale,
     getVaultName: () => app.vault.getName(),
     getVaultConfig: key => {

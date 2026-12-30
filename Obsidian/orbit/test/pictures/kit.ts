@@ -54,7 +54,9 @@ function* pictureLines(root: Element, clip?: Rect) {
     if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") continue;
     if (style.clipPath === "inset(50%)" || /^inset\([^)]*\b100%/.test(style.clipPath)) continue;
     const body = clip && parent.closest(".orbit-page-body")?.getBoundingClientRect();
-    const top = Math.max(clip?.y ?? -Infinity, body?.top ?? -Infinity);
+    const header = clip && parent.closest(".setting-page-content")?.parentElement?.querySelector(".setting-page-title")?.parentElement;
+    const heading = header && getComputedStyle(header).position === "sticky" ? header.getBoundingClientRect().bottom : -Infinity;
+    const top = Math.max(clip?.y ?? -Infinity, body?.top ?? -Infinity, heading);
     const bottom = Math.min(clip ? clip.y + clip.height : Infinity, body?.bottom ?? Infinity);
     range.selectNodeContents(node);
     for (const rect of range.getClientRects()) {

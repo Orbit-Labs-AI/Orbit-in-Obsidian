@@ -404,7 +404,10 @@ export async function makePlan(
           const remoteUpdated = textOf(row.updated_at);
           const remoteState = row.state === "closed" ? "closed" : "open";
           remoteIssueFingerprint = digest(JSON.stringify({ title: remoteTitle, body: remoteBody, updated: remoteUpdated, state: remoteState }));
-          const changedThere = Boolean(hostPrior?.sum && digest(remoteBody) !== hostPrior.sum);
+          // The publication digest includes the heading that became the issue title.
+          const changedThere = hostPrior?.sum === contentSum
+            ? remoteBody !== bodyText.replace(/\r\n?/g, "\n")
+            : Boolean(hostPrior?.sum && digest(remoteBody) !== hostPrior.sum);
           into = { number: intoNumber, head: null, state: remoteState, changedThere };
         } else if (issueReply.is === "refused" && issueReply.why === "gone") {
           into = { number: intoNumber, head: null, state: "gone", changedThere: false };
