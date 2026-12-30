@@ -1,6 +1,6 @@
 import { patchNote, type NoteEdit } from "../../contracts/docmodel.ts";
 import { change, plans, staysBecause, undoSteps, type Plan, type Step } from "../../contracts/tool.ts";
-import { Refusal, undo, type Act, type Context, type Json, type Key, type Of, type Speaker } from "../../kernel/index.ts";
+import { Refusal, undo, type Act, type Context, type Json, type Key, type Of, type Past, type Speaker, type Stay } from "../../kernel/index.ts";
 import type { PlanKey, Plans } from "./plans.ts";
 
 type StayReason = keyof typeof staysBecause;
@@ -33,19 +33,23 @@ function fullyReversed(original: Act, reversal: Act): boolean {
   });
 }
 
-async function undoLinks(context: Context, steps: readonly Step[], signal: AbortSignal) {
-  const links = new Map<string, string>();
+export async function originalActs(reader: Past, steps: readonly Step[]): Promise<readonly Act[]> {
   const acts = steps.flatMap(step => step.act && step.operation !== patchNote.id ? [step.act] : []);
-  if (!acts.length) return links;
-  const originals = await context.past({ acts, most: acts.length });
-  const until = originals.acts.at(-1)?.act.at;
+  if (!acts.length) return [];
+  const originals = await reader.past({ acts, most: acts.length });
+  return originals.acts.map(({ act }) => act);
+}
+
+async function undoLinks(reader: Past, originals: readonly Act[], signal: AbortSignal) {
+  const links = new Map<string, string>();
+  const until = originals.at(-1)?.at;
   if (!until) return links;
-  const history = new Map(originals.acts.map(({ act }) => [act.act, act]));
-  const records = [...new Set(originals.acts.flatMap(({ act }) => act.do.map(change => change.id)))];
+  const history = new Map(originals.map(act => [act.act, act]));
+  const records = [...new Set(originals.flatMap(act => act.do.map(change => change.id)))];
   let before: string | undefined;
   do {
     signal.throwIfAborted();
-    const page = await context.past({ records, until, most: 100, ...before && { before } });
+    const page = await reader.past({ records, until, most: 100, ...before && { before } });
     for (const { act } of page.acts) {
       if (act.undoes) history.set(act.act, act);
     }
@@ -62,19 +66,35 @@ async function lastOf(
   act: string,
   speaker: Speaker,
   links: ReadonlyMap<string, string>,
-): Promise<{ readonly act: string; readonly stands: boolean } | "unclear"> {
+): Promise<{ readonly act: string; readonly state: "done" | "taken-back" } | "unclear"> {
   let current = act;
   let stands = true;
   for (let hop = 0; hop < 200; hop++) {
     const was = await speaker.became(undo, keyOf(current));
     if (was.is === "uncertain") return "unclear";
     const next = was.is === "done" && was.out.undone > 0 ? was.act : links.get(current);
-    if (next === undefined) return { act: current, stands };
+    if (next === undefined) return { act: current, state: stands ? "done" : "taken-back" };
     if (!next) return "unclear";
     current = next;
     stands = !stands;
   }
   return "unclear";
+}
+
+export async function planInHistory(stay: Stay, plan: Plan, originals: readonly Act[], signal: AbortSignal): Promise<Plan> {
+  const links = await undoLinks(stay, originals, signal);
+  const steps: Step[] = [];
+  for (const step of plan.steps) {
+    signal.throwIfAborted();
+    if (!step.act || step.operation === patchNote.id || (step.state !== "done" && step.state !== "taken-back")) {
+      steps.push(step);
+      continue;
+    }
+    const tip = await lastOf(step.act, stay, links);
+    const state = tip === "unclear" ? "unclear" : tip.state;
+    steps.push(step.state === state ? step : { ...step, state });
+  }
+  return { ...plan, steps };
 }
 
 interface NotePatchOut {
@@ -124,7 +144,7 @@ export function createUndoStepsHandler(context: Context, book: Plans) {
 
       for (const originalPlan of orderedPlans) {
         const steps = originalPlan.steps.slice();
-        const links = await undoLinks(context, steps, speaker.signal);
+        const links = await undoLinks(context, await originalActs(context, steps), speaker.signal);
         const indices = steps.map((_, index) => index);
         if (!again) indices.reverse();
         let mutated = false;
@@ -185,11 +205,9 @@ export function createUndoStepsHandler(context: Context, book: Plans) {
             stayed.push({ plan: originalPlan.plan, step: stepNumber, why: "unclear" });
             continue;
           }
-          const needsCall = tip.stands === !again;
-          if (!needsCall) {
-            const expectedState: Step["state"] = again ? "done" : "taken-back";
-            if (step.state !== expectedState) {
-              steps[index] = { ...step, state: expectedState };
+          if (tip.state === (again ? "done" : "taken-back")) {
+            if (step.state !== tip.state) {
+              steps[index] = { ...step, state: tip.state };
               mutated = true;
             }
             continue;

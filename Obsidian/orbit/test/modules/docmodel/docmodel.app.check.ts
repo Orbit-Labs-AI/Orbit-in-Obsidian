@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, installWith, pastFirstPage, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, installWith, pastFirstPage, walk } from "../../e2e/hand.ts";
 import type { Driver } from "./keeper.ts";
 
 export const appParts = ["desk", "door", "phone"] as const;
-const { part: scenario, shots } = appCheckArgs(appParts), MOD = process.platform === "darwin" ? 4 : 2, WORDS = "The dam holds back 120 million tonnes.";
+const { part: scenario, shots } = appCheckArgs(appParts), WORDS = "The dam holds back 120 million tonnes.";
 const DELTA = "# Delta\n\nThe coast retreats each year.\n\n" + WORDS + "\n\n- [ ] call Anna\n- [ ] ask for the figures\n\nThe last paragraph stands here.\n";
 const MIXED = "\uFEFF# Mixed\r\n\r\nWritten on Windows.\r\n\r\nA line of a Mac.\n\nThe end 🙂.\r\n";
 const KEPT = "# Kept\n\n<keeper>\n3 boats\nseen: never\n</keeper>\n\nMine.\n\nThe last line.\n", kept = Object.fromEntries(["Open", "Closed", "Both", "Pair", "Between", "Stopped", "Left", "Cut", "Own"].map(name => [`Kept ${name}.md`, KEPT]));

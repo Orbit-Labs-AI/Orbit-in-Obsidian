@@ -3,7 +3,7 @@ import { appCheckArgs } from "../../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["en", "zh"] as const;
 const { part: language, shots } = appCheckArgs(appParts);
@@ -78,7 +78,7 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await command("decision.create");
   await hand.until("question", () => !!document.activeElement?.closest(".orbit-dialog"));
   await hand.type(title);
-  await hand.key("Enter", "Enter", 13, 4);
+  await hand.key("Enter", "Enter", 13, MOD);
   await hand.until("created", selector => !!document.querySelector(selector), field);
   await hand.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   const focused = await hand.run(selector => !!document.activeElement?.matches(selector), field);
@@ -181,7 +181,7 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await into(composer);
   await matrix("choose");
   if (language === "zh") await hand.press("decide", "作出决定");
-  else await hand.key("Enter", "Enter", 13, 4);
+  else await hand.key("Enter", "Enter", 13, MOD);
   await hand.until("the decision", () => !document.querySelector(".orbit-dialog .orbit-composer"));
   assert.equal((await call("task.get", { task })).facts.ready, true);
   assert.deepEqual((await read()).outcome, [south]);
@@ -201,7 +201,7 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await pick(0);
   await into(composer);
   await hand.picture("reconsider");
-  await hand.key("a", "KeyA", 65, 4);
+  await hand.key("a", "KeyA", 65, MOD);
   await hand.key("Backspace", "Backspace", 8);
   await hand.until("the previous reason is gone", (s, text) => !document.querySelector<HTMLElement>(s)?.innerText.includes(text), composer, reason);
   await hand.press("decide without a reason", say("作出决定", "Decide"));

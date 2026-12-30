@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Cdp } from "../../../../orbit-collab-core/e2e/host.mjs";
 import { openOrbitApp, type OrbitAppSession } from "../../e2e/app.ts";
-import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
+import { Hand, MOD, installWith, shows, walk } from "../../e2e/hand.ts";
 
 export const appParts = ["ways", "links", "states", "offered", "lost", "team", "restart", "note", "phone", "detail"] as const;
 const { part: scenario, shots } = appCheckArgs(appParts), pictures = shots && join(shots, scenario + "-");
@@ -270,7 +270,7 @@ if (scenario === "detail") {
   });
   step("a command that lacks an open note keeps its hotkey, the palette hides it, and the hotkey says what is missing", async () => {
     const mark = () => hand.run(() => { const { commands, hotkeyManager } = (window as any).app; return { known: "orbit:edges.mark" in commands.commands, listed: commands.listCommands().some((one: any) => one.id === "orbit:edges.mark"), keys: hotkeyManager.printHotkeyForCommand("orbit:edges.mark") !== "" }; });
-    const press = () => hand.key("K", "KeyK", 75, 12);
+    const press = () => hand.key("K", "KeyK", 75, MOD | 8);
     assert.deepEqual(await mark(), { known: true, listed: false, keys: true });
     await press();
     await hand.until("it says what is missing", shows, "Open a note first.");

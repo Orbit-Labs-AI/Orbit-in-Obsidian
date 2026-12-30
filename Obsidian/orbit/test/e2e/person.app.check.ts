@@ -8,9 +8,9 @@ import { addDays, localDay } from "../../src/shared/day.ts";
 import { formatDay } from "../../src/ui/parts/date-field/calendar.ts";
 import { collectText, validateDocxPackage } from "../modules/export/word/ooxml-validator.ts";
 import { openOrbitApp } from "./app.ts";
-import { Hand } from "./hand.ts";
+import { Hand, MOD } from "./hand.ts";
 
-const { shots } = appCheckArgs(), ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, MOD = process.platform === "darwin" ? 4 : 2;
+const { shots } = appCheckArgs(), ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const;
 const TYPED = [
   "# 秋季观鸟 Autumn birds", "", "含 **粗体强调**、*italics* 与公式 $e^{i\\pi}$。%%SECRET%%", "", "编号 2026-24 stands in the last line.",
 ];
