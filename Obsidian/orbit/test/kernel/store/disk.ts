@@ -30,6 +30,32 @@ export class Disk {
     this.counts.bytesRead += Buffer.byteLength(text);
     return text;
   }
+  async readMany(paths: readonly string[]) {
+    this.counts.read++;
+    const values = new Map<string, string>();
+    for (const path of paths) {
+      if (this.hook) await this.hook("read", path);
+      const value = this.data.get(path);
+      if (value !== undefined) {
+        values.set(path, value);
+        this.counts.bytesRead += Buffer.byteLength(value);
+      }
+    }
+    return values;
+  }
+  async writeMany(put: ReadonlyMap<string, string>, remove: readonly string[]) {
+    for (const [path, text] of put) {
+      this.counts.write++;
+      this.counts.bytesWritten += Buffer.byteLength(text);
+      if (this.hook) await this.hook("rename", path);
+    }
+    for (const path of remove) {
+      this.counts.remove++;
+      if (this.hook) await this.hook("remove", path);
+    }
+    for (const path of remove) this.data.delete(path);
+    for (const [path, text] of put) this.data.set(path, text);
+  }
   async write(path: string, text: string) {
     this.counts.write++;
     if (this.hook) await this.hook("write", path);

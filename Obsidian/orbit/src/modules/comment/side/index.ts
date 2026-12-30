@@ -11,7 +11,8 @@ import {
 } from "../../../ui/index.ts";
 import { discussionOf, type CommentPlace, type WindowInput } from "../discussion.ts";
 import { talks } from "../note/talks.ts";
-import { creditsProof, proofOf as proofOfStamps, threadProofs } from "../proof.ts";
+import { threadProofs } from "../proof.ts";
+import { creditsProof, proofOf as proofOfStamps } from "../../../shared/record-credit.ts";
 import type { RecordProof } from "../../../contracts/identity.ts";
 import { resolveIdentity } from "../rules.ts";
 import { both, type Around } from "../thread/ground.ts";
