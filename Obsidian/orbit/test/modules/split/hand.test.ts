@@ -5,14 +5,14 @@ import { documentModule } from "../../../src/contracts/document.ts";
 import { lifecycleModule, openPreview } from "../../../src/contracts/lifecycle.ts";
 import {
   dialogMoveTo, openFolderPicker, splitHost, splitModule, updatePane,
-  type ListHears, type ListPlace, type PaneId,
+  type ExplorerItem, type ListHears, type ListPlace, type PaneId,
 } from "../../../src/contracts/split.ts";
 import {
   continueMove, copyFiles, linkHost, moveFiles, moveHost, moves,
   type MoveHost,
 } from "../../../src/contracts/split-moves.ts";
 import {
-  contract, files, implement, offer, Orbit, ways, type Context, type Json, type Module, type Screen,
+  contract, files, implement, offer, Orbit, updateSettings, ways, type Context, type Json, type Module, type Screen,
 } from "../../../src/kernel/index.ts";
 import { dragHandlers } from "../../../src/modules/split/drag.ts";
 import { mountSidebar } from "../../../src/modules/split/sidebar.ts";
@@ -354,6 +354,51 @@ describe("split hand: drag-and-drop, Move to a folder, waiting banner, and explo
     await world.finish(orbit.still());
     assert.ok(calls > 0);
     assert.deepEqual(dom.errors, []);
+  });
+
+  it("shows the record folder when its switch is turned on without remounting the list", async t => {
+    const { world, orbit, dom, ui, engine } = await setupHand(t, {
+      notes: { "Desk/plan.md": "# Plan", "Orbit-Ob/log/a.jsonl": "{}", "Collaboration/log/b.jsonl": "{}" },
+      folders: ["Desk", "Orbit-Ob", "Orbit-Ob/log", "Collaboration", "Collaboration/log", "Harbour", "Locked", "Archive"],
+    });
+    const doc = dom.dom.window.document;
+    const root: ExplorerItem = { path: "", children: [
+      { path: "Desk", children: [{ path: "Desk/plan.md" }] },
+      { path: "Orbit-Ob", children: [{ path: "Orbit-Ob/log", children: [{ path: "Orbit-Ob/log/a.jsonl" }] }] },
+      { path: "Collaboration", children: [{ path: "Collaboration/log", children: [{ path: "Collaboration/log/b.jsonl" }] }] },
+    ] };
+    const byPath = new Map<string, ExplorerItem>();
+    const index = (item: ExplorerItem) => { byPath.set(item.path, item); for (const child of item.children ?? []) index(child); };
+    index(root);
+    let includes: ((id: PaneId, item: ExplorerItem) => boolean) | undefined;
+    let attaches = 0;
+    const sidebar = mountSidebar(engine, ui, draw => draw({
+      root, find: path => byPath.get(path) ?? null,
+      attach: (ids, _primary, fn) => {
+        attaches++;
+        includes = fn;
+        return {
+          panes: ids.map(() => {
+            const head = doc.createElement("div"), body = doc.createElement("div");
+            doc.body.append(head, body);
+            return { head, body, order: "alphabetical", show() {}, async unfoldAll() { return 0; } };
+          }),
+          refresh() {}, close() {},
+        };
+      },
+    }));
+    await world.finish(sidebar.flush());
+    dom.flushFrames();
+    assert.equal(includes!("agent", byPath.get("Orbit-Ob")!), false);
+    assert.equal(includes!("agent", byPath.get("Collaboration")!), false);
+    assert.equal(includes!("middle", byPath.get("Desk/plan.md")!), true);
+    const before = attaches;
+    await world.finish(orbit.me.call(updateSettings, { for: "device", set: { "split.show-records": true } }));
+    await world.finish(orbit.still());
+    dom.flushFrames();
+    assert.ok(attaches > before, "the list is rebuilt when the switch changes");
+    assert.equal(includes!("agent", byPath.get("Orbit-Ob")!), true);
+    assert.equal(includes!("agent", byPath.get("Collaboration")!), true);
   });
 
   it("shows WaitingMoves AlertBar for a stopped move with Move the rest and Move back, and clears when settled or on new move", async t => {

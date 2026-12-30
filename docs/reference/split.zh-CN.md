@@ -215,6 +215,22 @@ Orbit 从笔记的这个属性读取它所在的分区。改用其他名称后�
 | `true` | 这台设备的文件列表显示以点开头的文件和文件夹。 |
 | `false` | 这台设备的文件列表不显示以点开头的文件和文件夹。 |
 
+### 显示 Orbit 记录文件夹 (`split.show-records`)
+
+任务、评论、决策和设置保存在 Orbit 的记录文件夹中，由 Orbit 读写，请勿手动修改。
+
+| 属性 | 值 |
+| --- | --- |
+| 默认值 | `false` |
+| 类型与范围 | `boolean` |
+| 适用层级 | 仅这台设备 |
+| 层级 | 高级 |
+
+| 取值 | 说明句 |
+| --- | --- |
+| `true` | 这台设备的文件列表显示 Orbit 的记录文件夹。 |
+| `false` | 这台设备的文件列表不显示 Orbit 的记录文件夹。 |
+
 ## 操作
 
 ### 保存本机私有分区规则 (`split.apply-local-rules`)
@@ -456,7 +472,7 @@ Orbit 从笔记的这个属性读取它所在的分区。改用其他名称后�
 | `kind` | `enum: record \| audit \| null` | 是 | 标记类型 |
 | `pane` | `string (<= 80)` | 是 | 栏编号 |
 | `visible` | `boolean` | 是 | — |
-| `hiddenBy` | `enum: shown \| extension \| dot-protected \| dot-off \| dot-rule \| collapsed-kind` | 是 | — |
+| `hiddenBy` | `enum (7)` | 是 | — |
 | `summary` | `string (<= 400)` | 是 | — |
 
 ### 记下一次移动 (`split.keep-move`)
@@ -809,7 +825,7 @@ Orbit 从笔记的这个属性读取它所在的分区。改用其他名称后�
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `pane` | `string (<= 80) \| null` | 是 | 栏编号 |
-| `why` | `enum: hidden \| extension \| missing \| null` | 是 | — |
+| `why` | `enum: hidden \| records \| extension \| missing \| null` | 是 | — |
 
 #### 示例
 
