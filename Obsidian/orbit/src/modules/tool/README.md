@@ -12,7 +12,7 @@ After 45 seconds, an MCP `change` that is still pending returns `waits`. Check t
 
 ## Decisions
 
-Only the person creates or removes a preference. A private read in a team requires permission before sharing. A press can remember that permission only for the same agent and conversation on this device. It never covers an external link, sending outside Orbit or an operation that the kernel requires the person to approve. A `reach` operation counts as sending outside Orbit unless it declares `intoVault: true`, because all it does is write a file into this vault. The person is asked all the same and reads just that. Alone, nobody is asked to share with themselves.
+Only the person creates or removes a preference. A private read in a team requires permission before sharing. A press can remember that permission only for the same agent and conversation on this device. It never covers an external link, sending outside Orbit or an operation that the kernel requires the person to approve. A `reach` operation counts as sending outside Orbit unless it declares where everything it does stays: `stays: "here"` for this vault and this device, `stays: "file"` for one file that it writes into this vault. The person is asked all the same and reads just that, also when an answer is taken back. Alone, nobody is asked to share with themselves.
 
 A plan’s selected step numbers are in `chosen`. A decision is ready only if `asked` matches it and `question` is present. Submit that question and every non-null step question together through `ops.agree`. One press covers the group. Changing the selection invalidates the earlier questions. A rejection skips the remaining work, not what already happened.
 

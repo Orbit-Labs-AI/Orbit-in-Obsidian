@@ -113,7 +113,7 @@ export const readConflict = operation({
 });
 
 export const resolveFileConflict = operation({
-  id: "sync.resolve-conflict", feature: "sync.conflict-safe-choice", does: "reach", agent: "asks", resumes: true,
+  id: "sync.resolve-conflict", feature: "sync.conflict-safe-choice", does: "reach", stays: "here", agent: "asks", resumes: true,
   name: { en: "Resolve a file conflict", zh: "解决文件冲突" },
   what: { en: "Changes only the reviewed part. Records the choice even when the file stays the same.", zh: "只修改已核对的部分。即使文件内容不变，也会记下选择。" },
   input: shape({ conflict, review, take }),

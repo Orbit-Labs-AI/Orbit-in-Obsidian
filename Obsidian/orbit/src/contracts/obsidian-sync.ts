@@ -53,7 +53,7 @@ export const enableObsidianSyncOtherTypes = operation({
 export const openObsidianSyncSettings = operation({
   id: "obsidian-sync.open-settings",
   feature: "obsidian-sync.settings-status",
-  does: "reach",
+  does: "reach", stays: "here",
   agent: "may",
   uses: [obsidianSync],
   name: { zh: "打开 Obsidian Sync 设置", en: "Open Obsidian Sync settings" },

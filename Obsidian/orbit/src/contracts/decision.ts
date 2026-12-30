@@ -576,7 +576,7 @@ const placedNote = { decision, block: text(8_192), path: orNull(path), version: 
 const place = shape({ file: fileKey, path: orNull(path), state: one(["here", "archived", "deleted", "pending"]), at: list(at, 500) });
 
 export const placeDecision = operation({
-  id: "decision.place", feature: "decision.place", does: "reach", agent: "may", resumes: true,
+  id: "decision.place", feature: "decision.place", does: "reach", stays: "here", agent: "may", resumes: true,
   name: { zh: "把决策放进笔记", en: "Put the decision in a note" },
   what: { zh: "插入引用同一决策的交互块。指定位置时请带上看到的笔记版本。", en: "Inserts a block referring to this decision. Supply the note version with an explicit offset." },
   input: shape({ decision, ...location }), output: shape(placedNote),
@@ -584,7 +584,7 @@ export const placeDecision = operation({
 });
 
 export const copyDecision = operation({
-  id: "decision.copy-block", feature: "decision.place", does: "reach", agent: "may", uses: [clipboard],
+  id: "decision.copy-block", feature: "decision.place", does: "reach", stays: "here", agent: "may", uses: [clipboard],
   name: { zh: "复制决策块", en: "Copy decision block" },
   what: { zh: "返回可粘贴到其他笔记的决策块，仅本人操作时复制到剪贴板。", en: "Returns the block for another note. Only a person’s press also copies it to the clipboard." },
   input: shape({ decision }), output: shape({ block: placedNote.block, copied: flag() }),
@@ -599,7 +599,7 @@ export const decisionPlaces = operation({
 });
 
 export const quickDecision = operation({
-  id: "decision.quick", feature: "decision.quick", does: "reach", agent: "may", resumes: true,
+  id: "decision.quick", feature: "decision.quick", does: "reach", stays: "here", agent: "may", resumes: true,
   name: { zh: "把列表变成决策", en: "Turn a list into a decision" },
   what: { zh: "以列表上方的文字为问题，把选中的列表变成选项。团队投票默认三天后截止。", en: "Uses the line above a selection as the question and the list as options. Team votes end in three days by default." },
   input: shape({ ...location, end: maybe(at), question: maybe(text(300)), options: maybe(list(text(200), 20)), closes: maybe(day()) }),
@@ -608,7 +608,7 @@ export const quickDecision = operation({
 });
 
 export const requestDecision = operation({
-  id: "decision.request", feature: "decision.request", does: "reach", agent: "may",
+  id: "decision.request", feature: "decision.request", does: "reach", stays: "here", agent: "may",
   name: { zh: "提议决策", en: "Propose a decision" },
   what: { zh: "从带有 #决策 的段落打开新决策，保留来源，不写入笔记。", en: "Opens a new decision from a #decision paragraph with a link back to the source, without writing to the note." },
   input: shape({ ...location, file: maybe(fileKey), paragraph: maybe(text(10_000)), task: maybe(key("task")) }),
@@ -617,7 +617,7 @@ export const requestDecision = operation({
 });
 
 export const undoPlacement = operation({
-  id: "decision.undo-placement", feature: "decision.quick", does: "reach", agent: "may",
+  id: "decision.undo-placement", feature: "decision.quick", does: "reach", stays: "here", agent: "may",
   name: { zh: "撤销插入决策", en: "Undo decision insertion" },
   what: { zh: "恢复原文。由这次插入创建的决策也一起撤销，已有决策保留。", en: "Restores the original text and undoes only the decision created by that insertion." },
   input: shape({ receipt }), output: shape({ path }),

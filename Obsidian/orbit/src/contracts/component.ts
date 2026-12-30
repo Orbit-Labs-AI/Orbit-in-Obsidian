@@ -399,7 +399,7 @@ export const getBlock = operation({
 });
 
 export const toText = operation({
-  id: "component.to-text", feature: "component.to-text", does: "reach", agent: "may",
+  id: "component.to-text", feature: "component.to-text", does: "reach", stays: "here", agent: "may",
   name: { zh: "把交互块转成文字", en: "Turn a block into text" },
   what: { zh: "把笔记里一个交互块此刻显示的内容转成普通 Markdown 放回笔记，撤销一次即可恢复。已归档的笔记不会改动。", en: "Replaces an interactive block in a note with what it shows now as plain Markdown; one undo restores the block. Archived notes are not changed." },
   input: shape({
@@ -438,7 +438,7 @@ export const tableAt = shape({
   head: maybe(shape({ at: place({ zh: "表头行的位置", en: "Place of the row of heads" }), text: text(60_000, { zh: "读到的表头行原文", en: "The row of heads, word for word" }) })),
 }, { zh: "哪篇笔记里的哪张表格", en: "Which table of which note" });
 export const addRow = operation({
-  id: "component.add-row", feature: "component.add-row", does: "reach", resumes: true, agent: "may", inNotes: true,
+  id: "component.add-row", feature: "component.add-row", does: "reach", stays: "here", resumes: true, agent: "may", inNotes: true,
   name: { zh: "给表格加一行", en: "Add a row to a table" },
   what: { zh: "在笔记里一张表格的末尾加一行，其他内容不动，撤销一次即可撤回。成功表示这一行已经存进文件。表格的列改过，或分不清是哪张表时，什么也不写。", en: "Adds one row at the end of a table in a note and touches nothing else; one undo takes it back. When it succeeds, the row is in the file. If the columns have changed or the table can't be told apart, nothing is written." },
   input: shape({ table: tableAt, row: cells }),

@@ -185,7 +185,7 @@ export const teamTemplateUpdated = event({ id: "layout.team-template-updated", f
 export const textWidthChangedSignal = signal<ResolvedTextWidth>({ id: "layout.text-width-changed", feature: "layout.text-width", name: { zh: "正文宽度已调整", en: "Text width changed" } });
 
 export const applyTeamLayout = operation({
-  id: "layout.apply-team-layout", feature: "layout.team-sidebars", does: "reach", agent: "may", when: { workspace: "team", device: "computer" },
+  id: "layout.apply-team-layout", feature: "layout.team-sidebars", does: "reach", stays: "here", agent: "may", when: { workspace: "team", device: "computer" },
   name: { zh: "应用团队推荐侧边栏布局", en: "Apply team recommended sidebar layout" },
   what: { zh: "先备份当前侧边栏并保存编辑器，再应用所选团队推荐侧边栏布局（保留本机栏宽、收起状态和已重开的核心标签页）。", en: "Saves editors and snapshots current sidebars for exact restore, then applies the chosen team offer keeping device sizes, collapse state, and kept core tabs." },
   input: shape({ templateId: maybe(idText), preserveOwnSizes: maybe(flag()), preserveKeptCoreTabs: maybe(flag()), openTeamStartup: maybe(flag()) }),
@@ -230,7 +230,7 @@ export const listTeamLayouts = operation({
   input: emptyInput, output: shape({ offers: list(teamOfferShape, 32), dismissedIds: list(idText, 64), canRestorePrevious: flag() }),
 });
 export const openDeviceTabs = operation({
-  id: "layout.open-device-tabs", feature: "layout.account-tabs", does: "reach", agent: "may", when: { workspace: "solo" },
+  id: "layout.open-device-tabs", feature: "layout.account-tabs", does: "reach", stays: "here", agent: "may", when: { workspace: "solo" },
   name: { zh: "打开其他设备的标签页", en: "Open tabs from another device" },
   what: { zh: "按追加（默认）或替换方式打开其他设备的非私有现有笔记；替换前检查拖放与未保存草稿并先保存编辑器。", en: "Opens non-private existing notes from another device (append by default; replace checks drag/draft guards and saves editors first)." },
   input: shape({ snapshotKey: text(180), mode: maybe(one({ append: { zh: "在旁边打开", en: "Open alongside" }, replace: { zh: "替换当前标签页", en: "Replace open tabs" } })) }),
@@ -239,14 +239,14 @@ export const openDeviceTabs = operation({
   says: ({ mode }, lang) => lang === "zh" ? (mode === "replace" ? "用其他设备的标签页替换当前标签页" : "在旁边打开其他设备的标签页") : (mode === "replace" ? "Replace current tabs with tabs from another device" : "Open tabs from another device alongside current tabs"),
 });
 export const openOffers = operation({
-  id: "layout.open-offers", feature: "layout.team-sidebars", does: "reach", agent: "may",
+  id: "layout.open-offers", feature: "layout.team-sidebars", does: "reach", stays: "here", agent: "may",
   name: { zh: "打开窗口布局和标签页", en: "Open window layout and tabs" },
   what: { zh: "打开团队布局方案、撤销条与其他设备接续标签页对话框。", en: "Opens the dialog showing team layout offers, Undo restore, and cross-device tab handoffs." },
   input: emptyInput, output: shape({ opened: flag() }),
   says: (_input, lang) => lang === "zh" ? "打开窗口布局和标签页" : "Open window layout and tabs",
 });
 export const openStartupViews = operation({
-  id: "layout.open-startup-views", feature: "layout.startup-views", does: "reach", agent: "may",
+  id: "layout.open-startup-views", feature: "layout.startup-views", does: "reach", stays: "here", agent: "may",
   name: { zh: "打开启动视图与笔记", en: "Open startup views and notes" },
   what: { zh: "按需打开个人或团队配置的启动视图与笔记（跳过已打开或不存在的条目）。", en: "Opens configured personal or team startup views and notes, skipping already open or missing entries." },
   input: shape({ scope: maybe(one("person", "team")) }), output: shape({ opened: list(text(400), 20) }),
@@ -264,7 +264,7 @@ export const publishTeamLayout = operation({
   saysField: "note",
 });
 export const resetSidebarDefaults = operation({
-  id: "layout.reset-sidebar-defaults", feature: "layout.sidebar-defaults", does: "reach", agent: "may",
+  id: "layout.reset-sidebar-defaults", feature: "layout.sidebar-defaults", does: "reach", stays: "here", agent: "may",
   name: { zh: "恢复右侧边栏默认标签页", en: "Reset default right sidebar tabs" },
   what: { zh: "重置本机右侧边栏默认标签页记录并重新放入已启用的 Orbit 标签页。", en: "Resets seededRightTabs and keptCoreTabs and re-applies default enabled Orbit right-sidebar tabs." },
   input: emptyInput, output: shape({ closedCoreTabs: whole(0, 32), addedOrbitTabs: whole(0, 32) }),
@@ -272,14 +272,14 @@ export const resetSidebarDefaults = operation({
   says: (_input, lang) => lang === "zh" ? "恢复右侧边栏默认标签页" : "Reset default right sidebar tabs",
 });
 export const resetTextWidth = operation({
-  id: "layout.reset-text-width", feature: "layout.text-width", does: "reach", agent: "may",
+  id: "layout.reset-text-width", feature: "layout.text-width", does: "reach", stays: "here", agent: "may",
   name: { zh: "恢复默认正文宽度", en: "Reset text width" },
   what: { zh: "通过 config.update 清除本机或个人层覆盖，回落到下一层默认值。", en: "Clears device or person override via config.update so the next layer takes effect." },
   input: shape({ scope: maybe(one("device", "person")) }), output: resolvedTextWidthShape,
   says: ({ scope }, lang) => lang === "zh" ? `恢复${scope === "person" ? "个人" : "这台设备的"}默认正文宽度` : `Reset ${scope ?? "device"} text width to default`,
 });
 export const restorePreviousSidebars = operation({
-  id: "layout.restore-previous-sidebars", feature: "layout.team-sidebars", does: "reach", agent: "may", when: { device: "computer" },
+  id: "layout.restore-previous-sidebars", feature: "layout.team-sidebars", does: "reach", stays: "here", agent: "may", when: { device: "computer" },
   name: { zh: "恢复之前的侧边栏布局", en: "Restore previous sidebar layout" },
   what: { zh: "一键撤销团队布局应用，原样恢复应用前自动保存的本机侧边栏布置。", en: "Undoes a team layout apply by restoring the exact sidebar arrangement snapshotted beforehand." },
   input: emptyInput, output: shape({ restored: flag() }),
@@ -330,7 +330,7 @@ export const setStartupViews = operation({
   says: ({ scope, entries }, lang) => lang === "zh" ? `更新${scope === "team" ? "团队推荐的" : "个人的"}启动列表（${entries.length} 项）` : `Update ${scope} startup list (${entries.length} entries)`,
 });
 export const setTextWidth = operation({
-  id: "layout.set-text-width", feature: "layout.text-width", does: "reach", agent: "may",
+  id: "layout.set-text-width", feature: "layout.text-width", does: "reach", stays: "here", agent: "may",
   name: { zh: "调整正文宽度", en: "Adjust text width" },
   what: { zh: "按像素（700–1700）、刻度（0–100）或步进（±5）调用 config.update 写入对应层级，并同步更新所有窗口的正文宽度样式。", en: "Sets exact text width (700-1700 px or 0-100 scale) or step (±5) via config.update and updates CSS variables across windows." },
   input: shape({ pixels: maybe(whole(TEXT_WIDTH_BASE_PX, TEXT_WIDTH_MAX_PX)), value: maybe(whole(TEXT_WIDTH_MIN, TEXT_WIDTH_MAX)), delta: maybe(whole(-100, 100)), scope: maybe(one("device", "person", "team")) }),

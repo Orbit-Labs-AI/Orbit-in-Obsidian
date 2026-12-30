@@ -163,7 +163,7 @@ export const getAuthors = operation({
 
 const span = shape({ from: whole(0, TEXT), to: whole(0, TEXT) });
 export const restoreVersion = operation({
-  id: "history.restore", feature: "history.restore", does: "reach", agent: "asks", inNotes: true, uses: [files, noteVersions],
+  id: "history.restore", feature: "history.restore", does: "reach", stays: "here", agent: "asks", inNotes: true, uses: [files, noteVersions],
   name: { zh: "恢复历史版本", en: "Bring back an earlier version" },
   what: { zh: "用旧版本替换整篇笔记或其中一段。现在的内容会先保留 30 天，打开的笔记可以直接撤销。确认之后笔记又有修改时不写入。", en: "Puts an earlier version in place of the note or of one passage. What stands there now is kept for 30 days first, and an open note can undo it. Nothing is written if the note changed after it was shown." },
   input: shape({

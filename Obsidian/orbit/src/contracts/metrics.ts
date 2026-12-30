@@ -545,7 +545,7 @@ export const listDefinitions = operation({
 // Git's past
 
 export const runCount = operation({
-  id: "metrics.run-count", feature: "metrics.git-word-delta", does: "reach", agent: "may", uses: [vaultHistory, workers], when: { device: "computer" },
+  id: "metrics.run-count", feature: "metrics.git-word-delta", does: "reach", stays: "here", agent: "may", uses: [vaultHistory, workers], when: { device: "computer" },
   name: { zh: "从 Git 补齐统计", en: "Count what Git remembers" },
   what: { zh: "在后台读取 Git 历史中还没统计过的提交，算出每天的写作数字并保存。打开统计时会自动进行；again 会清空已有结果，从头再算。", en: "Reads the commits of Git’s history that haven’t been counted yet and keeps their numbers day by day. Opening the statistics does this by itself; `again` forgets what was counted and begins anew." },
   input: shape({ again: maybe(flag({ zh: "从头再算", en: "Begin anew" })) }),
