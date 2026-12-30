@@ -15,6 +15,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- The vault care skill now tells agents to submit the exact property changes you previewed and wait for your confirmation in Orbit.
 - When an MCP change takes more than 45 seconds, Orbit now returns the plan ID if available so a program can check progress without repeating the change.
 - A comment that somebody edits in a version from before dev.24 after your device has moved to Orbit gets its newer text the next time you import. Before, the import refused it and the old text stayed.
 - Importing again no longer shows the person who reacted to a comment as the one who wrote it.
