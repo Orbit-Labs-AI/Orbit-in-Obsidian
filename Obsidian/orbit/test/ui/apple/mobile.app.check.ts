@@ -173,12 +173,8 @@ const steps: TouchStep[] = part === "iphone" ? [
     await hand.dismiss(".orbit-dialog");
   }],
   ["iPad Split View (507x1180) keeps board and task dialog clear", async hand => {
-    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", {
-      width: 507, height: 1180, deviceScaleFactor: 2, mobile: true,
-      screenOrientation: { type: "portraitPrimary", angle: 0 },
-    });
+    await hand.splitView();
     await setSafeArea(session, { top: 24, bottom: 20, left: 0, right: 0 });
-    await hand.until("Split View width", () => innerWidth === 507 && innerHeight === 1180);
     await hand.geometry("iPad Split View board");
     await hand.tap('.orbit-list-line[data-kind="row"] .orbit-list-words');
     await hand.until("Split View task dialog", () => document.querySelector(".orbit-dialog"));
