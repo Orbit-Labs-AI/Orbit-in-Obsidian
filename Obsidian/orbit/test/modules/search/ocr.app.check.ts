@@ -156,8 +156,15 @@ const steps: [string, () => Promise<void>][] = [
     const first = await Promise.race([providers.next(), wait(20_000).then(() => assert.fail("provider got no first question"))]);
     const frame = { candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "read", args: { operation: "search.find", input: { words: "LanternHarbor OR QuartzBeacon" } } } }] }, index: 0 }] };
     first.raw(enc.encode("data: " + JSON.stringify(frame) + "\r\n\r\n"));
-    first.end();
-    const second = await Promise.race([providers.next(), wait(25_000).then(() => assert.fail("provider got no follow-up after search tool"))]);
+    first.end({ written: 8 });
+    const diag = () => hand.run(() => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const of = orbit.part("agent").of.collections.find((one: any) => one.id === "agent.requests");
+      const rows = [...orbit.me.all(of)].map((row: any) => ({ state: row.state, why: row.why ?? null }));
+      const probs = (orbit.problems ?? []).slice(-8).map((p: any) => p.where + ":" + (p.error?.code ?? p.error?.message ?? String(p.error)).slice(0, 120));
+      return { rows, probs };
+    });
+    const second = await Promise.race([providers.next(), wait(25_000).then(async () => assert.fail("provider got no follow-up after search tool: tools=" + ((first.parsed.tools ?? []) as unknown[]).length + " " + JSON.stringify(await diag())))]);
     const found: string[] = [];
     const visit = (v: unknown) => {
       if (!v || typeof v !== "object") return;
@@ -191,7 +198,7 @@ const steps: [string, () => Promise<void>][] = [
       await orbit.still();
       await orbit.me.call(orbit.named("search.open"), {});
     });
-    await hand.until("Chinese search field", () => !!document.querySelector(field));
+    await hand.until("Chinese search field", sel => !!document.querySelector(sel), field);
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 800, deviceScaleFactor: 1, mobile: false });
     await hand.run(sel => {
       const input = document.querySelector<HTMLInputElement>(sel)!;
@@ -200,7 +207,10 @@ const steps: [string, () => Promise<void>][] = [
     }, field);
     await hand.key("Backspace", "Backspace", 8);
     await hand.type("sketch");
-    await hand.until("sketch name found", () => document.querySelector(".orbit-search")?.textContent?.includes("sketch"));
+    await hand.until("sketch name found with left-out reason", () => {
+      const text = document.querySelector(".orbit-search")?.textContent ?? "";
+      return text.includes("sketch") && text.includes("有内容没有查找");
+    });
     await hand.reach("what was searched", () => document.querySelector(".orbit-search .orbit-foot-line .orbit-button"));
     await hand.until("Chinese names-only sentence shown", () => (document.querySelector(".orbit-popover")?.textContent ?? "").includes("只查了名称"));
     await capture("pictures-names-only-390-zh.png");
