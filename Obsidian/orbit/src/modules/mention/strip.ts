@@ -4,7 +4,7 @@ import { whyNot } from "../../contracts/agent.ts";
 import { addressKey, canonical, choiceOf, noWish, recipients, type Address, type AgentRef, type Ask, type AskingBox, type Choice, type Recipient, type Runs, type TermsShown, type Wish } from "../../contracts/mention.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { levelName } from "../../shared/model/levels.ts";
-import { ActionRow, Button, EditableWord, PersonMark, UnfoldingAction, asWritten, fill, h, mount, popover, sentence, state, type Child, type Host, type Live, type Mounted, type State, type Words } from "../../ui/index.ts";
+import { ActionRow, Button, EditableWord, PersonMark, Segmented, UnfoldingAction, asWritten, fill, h, mount, popover, sentence, state, type Child, type Host, type Live, type Mounted, type Option, type State, type Words } from "../../ui/index.ts";
 import { nameOf, type AgentRow } from "./list.ts";
 import { fieldTree, nowhere, read, type Names } from "./names.ts";
 import { termsKey, type Offers, type Reading } from "./offers.ts";
@@ -110,6 +110,7 @@ interface UnderEntry { readonly mounted: Mounted; readonly terms: Map<string, Re
 
 export function stripOf({ host, agents, models, payers, offers, names, setUp, askOnSave }: Around): Required<Pick<TriggerCode, "going" | "strip">> & {
   lines(going: readonly Going[], change: Change | null, how?: { readonly label?: Words; readonly leads?: boolean; readonly act?: LineAct | undefined }): Child;
+  wishLine(one: Going, change: (next: Wish) => void): Child;
   line: AskingBox["line"];
   recipientLines: NonNullable<AskingBox["lines"]>;
   underLine(asks: readonly Ask[], place: HTMLElement): () => void;
@@ -258,6 +259,81 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
     const last = act && going.findLast(({ agent, how, choice }) => how === "asked" && !lacks(offers.of(agent, choice.wish).value));
     return going.map(one => line(one, change, label, undefined, record, openKeys, leads, one === last ? act : undefined));
   };
+  const wishWords = { both: ["{model} · {level}", "{model} · {level}"] } as const;
+  const wishLine = (one: Going, change: (next: Wish) => void): Child => {
+    const { agent, choice } = one, wish = choice.wish;
+    const match = (): AgentRow | undefined => agents.value.find(row => addressKey(row.agent) === addressKey(agent) && row.place?.key === wish.at?.key);
+    const pool = (): readonly Model[] => match()?.program?.models ?? models.value;
+    const labelOf = (row: Model): Words => saysOf({ model: row.model, thinking: null, account: "", destination: "" }, pool(), payers.value).model;
+    const describe = (runs: Runs): ReturnType<typeof saysOf> => {
+      const program = match()?.program, base = saysOf(runs, pool(), payers.value);
+      return program ? { ...base, model: runs.model === OWN_MODEL ? words.itsOwn : base.model, account: fill(["{name} 的账号", "{name} sign-in"], { name: program.name }) } : base;
+    };
+    const levelsOf = (w: Wish, reading: Reading): readonly string[] => {
+      if (reading && "remote" in reading) {
+        const chosen = pool().find(row => row.model === w.model);
+        return chosen?.levels.length ? chosen.levels : REMOTE_LEVELS;
+      }
+      const id = w.model ?? (reading && "model" in reading ? reading.model : null);
+      return (id ? pool().find(row => row.model === id)?.levels : undefined) ?? [];
+    };
+    const shownOf = (w: Wish, reading: Reading): Words => {
+      if (reading && "model" in reading) {
+        const says = describe(reading);
+        const levels = pool().find(row => row.model === reading.model)?.levels ?? [];
+        return levels.length > 1 ? fill(wishWords.both, { model: says.model, level: says.level ?? words.itsOwn }) : says.model;
+      }
+      if (reading && "remote" in reading) {
+        const chosen = pool().find(row => row.model === w.model);
+        const model = chosen ? labelOf(chosen) : w.model ? asWritten(w.model) : words.itsOwn;
+        return levelsOf(w, reading).length > 1 ? fill(wishWords.both, { model, level: w.thinking ? thinking(w.thinking) : words.itsOwn }) : model;
+      }
+      const chosen = w.model ? pool().find(row => row.model === w.model) : undefined;
+      const model = chosen ? labelOf(chosen) : w.model ? asWritten(w.model) : words.itsOwn;
+      return (chosen?.levels.length ?? 0) > 1 ? fill(wishWords.both, { model, level: w.thinking ? thinking(w.thinking) : words.itsOwn }) : model;
+    };
+    const reading = offers.of(agent, wish).value;
+    if (reading && "cannot" in reading) {
+      const not = whyNot(reading.cannot, reading), isNew = !payers.value.length;
+      return lacks(reading)
+        ? h(ActionRow, { key: "wish", label: words.asked },
+            sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, "side"),
+            h(Button, { label: isNew ? words.connect : words.setUp, tone: "quiet", onPress: setUp }))
+        : h(ActionRow, { key: "wish", label: words.asked }, sentence(words.why, { why: [not.zh, not.en] }, "side"));
+    }
+    const groups = (w: Wish, r: Reading) => {
+      const program = match()?.program;
+      const options: Option[] = [
+        { id: OWN, label: words.itsOwn },
+        ...pool().filter(row => !program || row.model !== OWN_MODEL).map(row => ({ id: row.model, label: labelOf(row), ...(row.blocked ? { blocked: row.blocked } : {}) })),
+      ];
+      const ids = levelsOf(w, r);
+      const levelOptions: Option[] = ids.length > 1 ? [{ id: OWN, label: words.itsOwn }, ...ids.map(level => ({ id: level, label: thinking(level) }))] : [];
+      return { options, levelOptions };
+    };
+    const modelValue = state(wish.model ?? OWN), levelValue = state(wish.thinking ?? OWN);
+    const chooser = h(EditableWord, {
+      name: choiceWords.which,
+      value: shownOf(wish, reading),
+      change: { slip: (close: () => void): Child => {
+        const { options, levelOptions } = groups(wish, reading);
+        return [
+          h(Segmented, { label: words.model, along: "column", options, value: modelValue,
+            onPick: (id: string) => {
+              levelValue.value = OWN;
+              change({ ...wish, model: id === OWN ? null : id, thinking: null });
+              if (levelsOf({ ...wish, model: id === OWN ? null : id, thinking: null }, reading).length <= 1) close();
+            } }),
+          levelOptions.length > 0 && h(Segmented, { label: words.level, along: "column", options: levelOptions, value: levelValue,
+            onPick: (id: string) => { change({ ...wish, thinking: id === OWN ? null : id }); close(); } }),
+        ];
+      } },
+    });
+    const beside = reading && "remote" in reading ? sentence(remoteWords(reading), {}, "side")
+      : reading && "model" in reading ? sentence(words.facts, { account: describe(reading).account, to: describe(reading).to }, "side")
+      : sentence(words.looking, {}, "side");
+    return h(ActionRow, { key: "wish", label: words.asked }, chooser, beside);
+  };
 
   const connectedOwn = () => [...ownLines.entries()].filter(([place]) => place.isConnected);
   const connectedFields = (activeFields: ReadonlySet<HTMLElement>) => [...activeFields].filter(el => el.isConnected);
@@ -334,6 +410,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
 
   return {
     lines: (going, change, how) => lines(going, change, how?.label, undefined, undefined, how?.leads, how?.act),
+    wishLine,
     scope,
     line(to, place, change) {
       ownLines.get(place)?.end();

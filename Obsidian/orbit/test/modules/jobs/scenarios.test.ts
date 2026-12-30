@@ -217,11 +217,22 @@ test("concurrent git jobs stay within the shared process budget, queue excess wo
 });
 
 function tabWindow(hidden: boolean) {
-  const doc = Object.assign(new EventTarget(), { hidden });
+  const doc = Object.assign(new EventTarget(), { hidden, defaultView: null as unknown });
   let nextId = 0, requested = 0;
   const queue = new Map<number, () => void>();
+  const observers: { readonly targets: unknown[]; readonly seen: (isIntersecting: boolean) => void; disconnected: boolean }[] = [];
   const win = {
     document: doc,
+    IntersectionObserver: class {
+      readonly #report: (entries: { readonly isIntersecting: boolean }[]) => void;
+      targets: unknown[] = [];
+      disconnected = false;
+      constructor(report: (entries: { readonly isIntersecting: boolean }[]) => void) { this.#report = report; observers.push(this); }
+      observe(target: unknown) { this.targets.push(target); }
+      unobserve() {}
+      disconnect() { this.disconnected = true; }
+      seen(isIntersecting: boolean) { this.#report([{ isIntersecting }]); }
+    },
     requestAnimationFrame(run: () => void) {
       requested += 1;
       const id = ++nextId;
@@ -230,6 +241,7 @@ function tabWindow(hidden: boolean) {
     },
     cancelAnimationFrame(id: number) { queue.delete(id); },
   };
+  doc.defaultView = win;
   return {
     win: win as unknown as Win,
     doc,
@@ -242,32 +254,12 @@ function tabWindow(hidden: boolean) {
       doc.hidden = value;
       doc.dispatchEvent(new Event("visibilitychange"));
     },
+    seen(target: unknown, isIntersecting: boolean) {
+      for (const observer of observers) if (!observer.disconnected && observer.targets.includes(target)) observer.seen(isIntersecting);
+    },
+    get observers() { return observers; },
     get requested() { return requested; },
     get listeners() { return getEventListeners(doc, "visibilitychange").length; },
-  };
-}
-
-function fakeWorkspace() {
-  const listeners = new Map<string, Set<() => void>>();
-  return {
-    on(name: string, run: () => void) {
-      const set = listeners.get(name) ?? new Set<() => void>();
-      set.add(run);
-      listeners.set(name, set);
-      return { name, run };
-    },
-    offref(ref: unknown) {
-      const { name, run } = ref as { name: string; run: () => void };
-      listeners.get(name)?.delete(run);
-    },
-    emit(name: string) {
-      for (const run of [...(listeners.get(name) ?? [])]) run();
-    },
-    get count() {
-      let total = 0;
-      for (const set of listeners.values()) total += set.size;
-      return total;
-    },
   };
 }
 
@@ -297,40 +289,45 @@ function tab(doc: EventTarget & { readonly hidden?: boolean }, shown = true) {
 }
 
 test("hidden tabs hold deferred drawing until visible while visible tabs draw at once, and closing cancels pending work", { tags: ["jobs.visible-work"] }, () => {
-  const workspace = fakeWorkspace(), clock = fakeClock(), drawn: string[] = [];
+  const clock = fakeClock(), drawn: string[] = [];
   const around = (win: Win): Around => ({ win: signal(win), clock, report: error => { throw error; } });
   const report = (error: unknown) => { throw error; };
 
   const visible = tabWindow(false);
-  whenTabVisible({ clock, report }, { ownerDocument: visible.doc, isShown: () => true }, workspace, () => { drawn.push("visible"); });
-  assert.deepEqual([drawn, workspace.count, visible.listeners], [["visible"], 0, 0]);
+  whenTabVisible({ clock, report }, { ownerDocument: visible.doc, isShown: () => true }, () => { drawn.push("visible"); });
+  assert.deepEqual([drawn, visible.observers.length], [["visible"], 0]);
 
   const hiddenA = tabWindow(true), hiddenB = tabWindow(true), hiddenC = tabWindow(true);
   const a = tab(hiddenA.doc), b = tab(hiddenB.doc), c = tab(hiddenC.doc);
-  whenTabVisible({ clock, report }, a.el, workspace, () => {
+  whenTabVisible({ clock, report }, a.el, () => {
     drawn.push("A");
     hiddenA.win.requestAnimationFrame(() => {});
   });
-  const stopB = whenTabVisible({ clock, report }, b.el, workspace, () => { drawn.push("B"); });
-  whenTabVisible({ clock, report }, c.el, workspace, () => {
+  const stopB = whenTabVisible({ clock, report }, b.el, () => { drawn.push("B"); });
+  whenTabVisible({ clock, report }, c.el, () => {
     drawn.push("C");
     visible.win.requestAnimationFrame(() => {});
   });
-  assert.deepEqual([drawn, workspace.count, hiddenA.listeners, hiddenB.listeners, hiddenC.listeners], [["visible"], 9, 1, 1, 1]);
+  assert.deepEqual([drawn, hiddenA.observers.length, hiddenB.observers.length, hiddenC.observers.length], [["visible"], 1, 1, 1]);
 
   hiddenA.setHidden(false);
-  assert.deepEqual([drawn, workspace.count, hiddenA.listeners, hiddenB.listeners, hiddenC.listeners], [["visible", "A"], 6, 0, 1, 1]);
+  hiddenA.seen(a.el, false);
+  assert.deepEqual(drawn, ["visible"]);
+  hiddenA.seen(a.el, true);
+  assert.deepEqual([drawn, hiddenA.observers[0]!.disconnected], [["visible", "A"], true]);
   assert.equal(a.released, 1);
 
   stopB();
   hiddenB.setHidden(false);
-  workspace.emit("layout-change");
-  assert.deepEqual([drawn, workspace.count, hiddenB.listeners], [["visible", "A"], 3, 0]);
+  hiddenB.seen(b.el, true);
+  assert.deepEqual([drawn, hiddenB.observers[0]!.disconnected], [["visible", "A"], true]);
   assert.equal(b.released, 1);
 
   c.migrate(visible.doc);
+  assert.deepEqual([drawn, hiddenC.observers[0]!.disconnected, visible.observers.length], [["visible", "A"], true, 1]);
+  visible.seen(c.el, true);
   visible.flush();
-  assert.deepEqual([drawn, workspace.count, hiddenC.listeners, visible.listeners], [["visible", "A", "C"], 0, 0, 0]);
+  assert.deepEqual(drawn, ["visible", "A", "C"]);
   assert.equal(c.released, 1);
 
   const hiddenFrame = tabWindow(true), visibleFrame = tabWindow(false);

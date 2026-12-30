@@ -59,7 +59,7 @@ export const Disclosure = component({
     /** What stands at the right end of the line whatever is open, such as the menu of the whole. */
     end: s.optional(s.slot()),
   },
-  words: { more: ["更多标签", "More tabs"] },
+  words: { more: ["更多", "More"] },
   role: "group",
   keys: [{ press: "Enter", does: ["打开或收起", "Opens or folds it"] }, { press: " ", does: ["打开或收起", "Opens or folds it"] }],
   states: {

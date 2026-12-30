@@ -4,6 +4,7 @@ import { guideTop } from "../../../../src/contracts/system-reader.ts";
 import { parseGuideLink, type GuideBody, type GuideMeta, type GuideTarget, type GuideWhenEnv, type PackedGuide } from "../../../../src/shared/guide/index.ts";
 import { inlineGuideDrawings } from "../../../../src/modules/system/reader/drawings.ts";
 import { drawGuideView } from "../../../../src/modules/system/reader/view.ts";
+import { guideSign } from "../../../../src/ui/parts/page/guide.ts";
 import {
   Advanced,
   createGuideHelp,
@@ -23,6 +24,7 @@ export {
   createGuideHelp,
   drawGuideView,
   EmptyState,
+  guideSign,
   guideTop,
   guideUnpackCounts,
   inlineGuideDrawings,

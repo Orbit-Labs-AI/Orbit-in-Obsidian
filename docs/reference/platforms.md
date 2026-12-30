@@ -133,7 +133,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
-| `calendar.dialog` | My reminders: status count and command | Tablet, Phone | Another way | use the My reminders command; phones have no status bar |
+| `calendar.dialog` | My reminders: status-bar bell and command | Tablet, Phone | Another way | use the My reminders command; phones have no status bar |
 | `calendar.file` | Save the calendar as an .ics file | Tablet, Phone | Another way | the file is put into the vault and shared from there |
 
 ### Link cards (`card`)
@@ -413,7 +413,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `split.drag-drop` | Cross-pane drag-and-drop with link updates and crash recovery | Tablet, Phone | Another way | hold an item, then choose Move to a folder…; with a mouse on a tablet it is dragged |
-| `split.hidden-items` | Show hidden dot-items in split view | Tablet, Phone | Not available | hidden dot-items are listed only in Obsidian on a computer |
+| `split.hidden-items` | Show hidden items and the records folder | Tablet, Phone | Not available | hidden dot-items are listed only in Obsidian on a computer |
 | `split.keyboard-resize` | Keyboard pane resizing and overlay focus handling | Tablet, Phone | Another way | drag a pane divider with a finger; on a device with a keyboard the arrow keys resize it |
 | `split.paste-and-import` | Check clipboard paste, file copy, and external file import | Phone | Another way | on a phone, files cannot be dragged into the list; put them into the vault folder with the Files app |
 
