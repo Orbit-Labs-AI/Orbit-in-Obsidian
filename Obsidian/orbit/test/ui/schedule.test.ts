@@ -9,6 +9,7 @@ import {
   buildTimelineRows,
   buildWeekDays,
   formatRangeTitle,
+  formatShortDay,
   indexSchedule,
   layoutWeekSpans,
   planMove,
@@ -62,9 +63,14 @@ test("period stepping and bilingual range titles handle month, week and timeline
 
   const weekCrossYear = buildWeekDays("2026-12-31", 1);
   assert.equal(formatRangeTitle("week", weekCrossYear[0]!, weekCrossYear[6]!, "zh"), "2026年12月28日 – 2027年1月3日");
-  assert.equal(formatRangeTitle("week", weekCrossYear[0]!, weekCrossYear[6]!, "en"), "Dec 28, 2026 – Jan 3, 2027");
-  assert.equal(formatRangeTitle("month", "2026-12-01", "2026-12-31", "zh"), "2026年12月");
-  assert.equal(formatRangeTitle("month", "2026-12-01", "2026-12-31", "en"), "December 2026");
+  assert.equal(formatRangeTitle("week", weekCrossYear[0]!, weekCrossYear[6]!, "en"), "28 Dec 2026 – 3 Jan 2027");
+  assert.equal(formatShortDay("2027-01-01", "zh"), "1月1日");
+  assert.equal(formatShortDay("2027-01-01", "en"), "1 Jan");
+  assert.equal(formatRangeTitle("week", "2026-12-28", "2027-01-03", "en", "2026-12-29", true), "28 Dec – 3 Jan");
+  assert.equal(formatRangeTitle("week", "2026-12-07", "2026-12-13", "en", "2026-12-29"), "7–13 Dec");
+  assert.equal(formatRangeTitle("week", "2026-12-07", "2026-12-13", "zh", "2026-12-29"), "12月7日 – 13日");
+  assert.equal(formatRangeTitle("month", "2026-12-01", "2026-12-31", "zh", "2025-10-18"), "2026年12月");
+  assert.equal(formatRangeTitle("month", "2026-12-01", "2026-12-31", "en", "2025-10-18"), "December 2026");
 });
 
 test("indexing puts overdue open items first, separates undated items, clamps 3-month spans and detects prerequisite conflicts", () => {
