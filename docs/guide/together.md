@@ -42,6 +42,6 @@ From a read-only alert bar, **Who can edit**, or a held file on the sync page, p
 
 On a computer using Git sync, a change of yours that breaks an edit rule stays on this device under **Files for you to decide** on the sync page. If **Enforce folder edit rules** is on, an arriving change that broke the rules of its time is held there too, and your local copy stays as it is. Both ends of a restricted move or rename are held together, along with any note that took the old path. Whoever looks after the place can press **Compare** on an arriving change and choose **Take it back** or **Keep it**.
 
-If changes arrive just after startup, **Sync** shows how many are waiting for Orbit to confirm the team’s maintainers. After ten minutes, the inbox offers **Open identity and devices**. Check the list or ask a maintainer to confirm this device.
+If changes arrive just after startup, **Sync** shows how many are waiting for Orbit to confirm the team’s maintainers. After ten minutes, an inbox reminder lets you open the device list. Check the list or ask a maintainer to confirm this device.
 
 For each held file, press **Ask to edit** or **Use the other version** (which first saves a copy of your local file on this device for 30 days). With several held files, you can ask for all of them together, or press **Keep local copies and confirm** to take the other versions in one go. Orbit stops at the first file whose version has changed and says how many were handled.

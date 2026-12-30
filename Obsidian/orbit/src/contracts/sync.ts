@@ -417,12 +417,12 @@ export const syncModule = contract({
   },
   gives: [
     give(syncBoundary, { id: "sync.boundary", feature: "sync.settled-check", data: {} }),
-    give(waiting, { id: "sync.rules-waiting", feature: "sync.skipped-files", data: {}, when: { workspace: "team", device: "computer" } }),
     conflictNotes, conflictWaiting, conflictAuthority, conflictDialog, ...conflictWays,
     editingItem, conflictHistory,
     command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
     command(syncPause, { input: {}, replaces: ["team/orbit-sync/command/pause-sync"] }),
     command(syncResume, { input: {}, replaces: ["team/orbit-sync/command/resume-sync"] }),
+    give(waiting, { id: "sync.rules-waiting", feature: "sync.skipped-files", data: {}, when: { workspace: "team", device: "computer" } }),
     command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }),
     command(showConflicts, { input: {} }), syncState, syncItem,
   ],
