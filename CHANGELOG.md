@@ -89,6 +89,7 @@ Since `0.1.0-dev.24`, Orbit in Obsidian is one plugin (`orbit`). The changelogs 
 
 #### Notes, writing and export
 
+- After you delete a saved search, **Undo** in the notice now restores its name and filters.
 - Searching selected text that contains a note link no longer reports an unmatched bracket.
 - The zoom controls no longer cover the last node when you open a diagram or fit it to the window.
 - You can now choose **Edit original…** on a standalone live embed and save changes to the source block without leaving the note.
