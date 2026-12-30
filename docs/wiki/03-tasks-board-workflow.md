@@ -66,11 +66,11 @@ Accepting the tables closes a task. Approving the report covers a particular ver
 
 Open a task from the board, its source note or the [Inbox](05-collaboration-comments-messages.md#inbox-inbox) when it needs your attention. In a team, a shield means Orbit could not verify the [device that wrote the task](02-sync-history-security.md#identity-identity).
 
-Choose **New task** and enter a title. The default deadline is seven days away. Set **New tasks are due after** to zero for no default deadline. Subtasks have no default date. You can edit **Status**, **Due date**, **Priority**, **Assignee** and **Project** in rows, tables and cards. Depending on the status and your permissions, some fields are read-only and some actions are hidden.
+Choose **New task** and enter a title. The default deadline is seven days away. Set **New tasks are due after** to zero for no default deadline. Subtasks have no default date. You can edit **Status**, **Due date**, **Priority**, **Assignee** and **Project** in rows, tables and cards. Depending on the status and your permissions, some fields are read-only and some actions are hidden. A control that would be refused shows its reason in place.
 
 A task hierarchy can have up to eight levels, including the top task. Moving a parent moves the whole branch. The parent’s **Prerequisites** also apply to its subtasks: a task, decision, review or pull request may still be open. Orbit marks dependent tasks as waiting. An agent cannot start them yet, but a person with permission can. **Related** links items without making either wait.
 
-Creating a task from selected text links it to that passage. For an unchecked box in a note, set a due date or assignee on the board to make it a task. Orbit marks that line with the task ID and updates only that line, preserving surrounding text, line endings and block IDs. Ticking the linked box submits the task, including a title change made at the same time. It never accepts or reopens the task. Recurring checkboxes stay under the control of the Tasks plugin.
+Creating a task from selected text links it to that passage. For a plain checkbox line, use **Turn a checkbox into a task**; on the board, giving it a due date or assignee turns it into a task too. Orbit marks that line with the task ID and updates only that line, preserving surrounding text, line endings and block IDs. Ticking the linked box submits the task, including a title change made at the same time. It never accepts or reopens the task. Recurring checkboxes stay under the control of the Tasks plugin.
 
 A task can move from **Backlog** to **Todo** to **In progress**. With **Submit for acceptance**, the person or agent doing the work can include a report. When the status changes to **Awaiting acceptance**, Orbit stops reminding the worker and notifies the person who can accept.
 
@@ -94,7 +94,7 @@ In a personal workspace you can work with your agents without choosing teammates
 | Set a repeat rule, skip an occurrence or cancel the series | `task.set-repeat`, `task.skip`, `task.cancel` |
 | Submit work or reopen a canceled or unaccepted task | `task.submit`, `task.reopen` |
 | Archive, delete, restore or inspect the trash | `task.archive`, `task.delete`, `task.restore`, `task.list-deleted` |
-| Write to the note or check it for new ticks | `task.write-line`, `task.check-line` |
+| Write task changes back to the note, or check the note for new ticks | `task.write-line`, `task.check-line` |
 
 Only a person can change the acceptor, confirm edits from a note or finish the task (`task.set-acceptor`, `task.take-line`, `task.finish`). See the [task reference](../reference/task.md) and [Tasks in your notes](../guide/note-tasks.md).
 
@@ -132,7 +132,7 @@ Only a person’s action copies a link or decision block to the clipboard. See t
 </p>
 <!-- markdownlint-enable MD033 -->
 
-The board opens first on **Today**. Each listed task appears once, under overdue, in progress, ready or waiting. Switch to **List**, **Table** or **Columns** without changing the tasks. In **Columns**, **Swimlanes** groups cards by a second field across rows. Empty columns fold into narrow strips in Columns and Swimlanes; press a strip to open it. Cards omit the field named in the swimlane heading unless you choose to show it. To trace prerequisites, open the [dependency graph](#relations-graph).
+**Today** is the initial layout. Each listed task appears once, under overdue, in progress, ready or waiting. Switch to **List**, **Table** or **Columns** without changing the tasks. In **Columns**, **Swimlanes** groups cards by a second field across rows. Empty columns fold into narrow strips in Columns and Swimlanes; press a strip to open it. Cards omit the field named in the swimlane heading unless you choose to show it. To trace prerequisites, open the [dependency graph](#relations-graph).
 
 **Group by** status, person, project, note, priority, tag or parent. With **Order by**, choose a field available in this view and workspace or use **Manual order**. **Filter** by status, project, priority, tag, person or date. Select a count such as **Overdue** to apply that filter. Active filters appear above the list.
 
@@ -281,7 +281,7 @@ Choose a month or week view. On a phone, use the daily list. Overdue items appea
 
 Open tasks trigger reminders starting three days before the deadline, on the due date and daily when overdue. One daily notice names a single item or gives counts by stage. It stays until you open or dismiss it. After sleep, only today’s notice appears. You can turn it off in settings.
 
-**Chinese holidays** shows or hides public holidays, adjusted workdays and their explanation. Export an `.ics` snapshot for all items, your own or one project, from 30 days ago through 370 days ahead. The dialog counts excluded private items. Choose **Save as .ics…** when a desktop save dialog is available, otherwise **Save to vault**.
+**Chinese holidays** shows or hides public holidays, adjusted workdays and their explanation. Export an `.ics` snapshot for all items, your own or one project, using a window from 30 days ago through 370 days ahead; older overdue items may also appear. The dialog counts excluded private items. Choose **Save as .ics…** when a desktop save dialog is available, otherwise **Save to vault**.
 
 ### What an agent can do
 
@@ -297,7 +297,7 @@ See the [calendar reference](../reference/calendar.md).
 
 ## Projects (`project`)
 
-A project needs only a name. Open it from the board, a task, a folder menu or a link to see its purpose, status, tasks, next steps, notes, folders, decisions and GitHub repositories. A project can also use an [approval process](#automations-flow).
+A project needs only a name. Open it from the board, a task, a folder menu or a link to see its purpose, status, tasks, next steps, notes, folders, decisions and GitHub repositories. A project can also use an [approval process](#project-gate-guard-flow-gate).
 
 Use **Folders** to connect up to fifty confirmed shared folders. Hidden folders, the archive and Orbit’s own folders are excluded. Orbit follows authorized folder moves and renames. Under **GitHub repositories**, you can connect several repositories and specify a branch and publication folder for each.
 
@@ -312,7 +312,7 @@ In a team, the **Lead** or a maintainer can change project membership. Only main
 | Read or find projects | `project.get`, `project.list` |
 | Identify the project for a note or folder | `project.get-home` |
 | List eligible folders | `project.list-suggestions` |
-| Connect folders or repositories with confirmation, or update a moved folder’s path | `project.connect`, `project.move-folder` |
+| Connect folders or repositories after confirmation, or follow a moved folder’s path | `project.connect`, `project.move-folder` |
 | Create or edit projects | `project.create`, `project.update` |
 
 See the [project reference](../reference/project.md).
@@ -402,7 +402,6 @@ Without Git, counts come from this device. A computer with Git can count your co
 | Query a metric, explain it or forecast completion | `metrics.query`, `metrics.explain`, `metrics.forecast` |
 | Read saved metric pages | `metrics.page-list`, `metrics.page-get` |
 | Open a period or day in Statistics | `metrics.open` |
-
 | Count Git commits not yet included | `metrics.run-count` |
 
 See the [statistics reference](../reference/metrics.md).
