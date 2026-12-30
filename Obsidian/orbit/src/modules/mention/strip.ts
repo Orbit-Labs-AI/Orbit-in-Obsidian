@@ -76,6 +76,7 @@ const choiceWords = {
   briefShort: ["{agent} · {model} · {account} · {to}", "{agent} · {model} · {account} · {to}"],
   pending: ["{agent} · {model} · {account}", "{agent} · {model} · {account}"],
   cost: ["思考得越多，回答越慢，费用越高。", "More thinking makes answers slower and costs more."],
+  planCost: ["思考得越多，回答越慢，占用订阅额度越多。", "More thinking makes answers slower and uses more of your plan."],
 } as const;
 const modelLabel = (model: string, name: string): Words => piModelOf(model) ? [`${name} · 订阅`, `${name} · plan`] : asWritten(name);
 
@@ -213,7 +214,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
         return [
           sentence(words.runsOf, { agent: nowName, model: nowModel, account: nowSays.account }, "side"),
           more,
-          editable && levels.length > 0 && sentence(choiceWords.cost, {}, "side"),
+          editable && levels.length > 0 && sentence(piModelOf(nowRuns.model) ? choiceWords.planCost : choiceWords.cost, {}, "side"),
         ];
       };
       const shownLabel = runs && says
@@ -226,7 +227,7 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp, as
       });
     }
     if (not) {
-      const isNew = !payers.value.length && !piModelOf(choice.wish.model);
+      const isNew = !payers.value.length && !piModelOf(choice.wish.model) && !/\bPi\b/.test(not.en);
       if (!lacks(reading)) return h(ActionRow, { key, label, end: [leave, asks([not.zh, not.en])] }, sentence(words.why, { why: [not.zh, not.en] }, "side"));
       return [
         sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, own ? "text" : "side"),

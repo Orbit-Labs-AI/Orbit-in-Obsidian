@@ -86,12 +86,18 @@ export default implement(modelModule, async context => {
     if (!context.has(screens)) return;
     const ui = context.use(screens), [{ out: { choice, blocked } }, { out: { accounts } }] = await Promise.all([me(ui).call(status, {}), me(ui).call(listAccounts, {})]);
     if (blocked && (piModelOf(choice?.model) || blocked.why.startsWith("program-"))) {
-      if (blocked.why === "program-desktop-only") await ui.open(choosing, {});
-      else await me(ui).call(openSettings, { page: "agents", setting: programPaths.id });
+      if (blocked.why === "program-desktop-only" || blocked.why === "program-slot-changed" || blocked.why === "program-model-gone" || blocked.why === "program-model-blocked" || blocked.why === "no-level") {
+        await ui.open(choosing, {});
+      } else {
+        await me(ui).call(openSettings, { page: "agents", setting: programPaths.id });
+      }
       return;
     }
-    const next = accounts.length ? dialogFor(blocked) : connecting;
-    if (next) await ui.open(next, {}); else await me(ui).call(openSettings, { page: "agents" });
+    const hasUsable = accounts.some(one => !one.provider.startsWith("pi-") || one.state === "ready");
+    const hasBlockedPi = accounts.some(one => one.provider.startsWith("pi-") && one.state !== "ready");
+    const next = hasUsable ? dialogFor(blocked) : hasBlockedPi ? null : connecting;
+    if (next) await ui.open(next, {});
+    else await me(ui).call(openSettings, { page: "agents", ...(hasBlockedPi && { setting: programPaths.id }) });
   });
   const catalogueFacts = (catalogue: Catalogue) => ({ catalogue, routes, form: context.use(surroundings).form });
   const list = lister(context, catalogue =>
@@ -202,7 +208,7 @@ export default implement(modelModule, async context => {
           return piStatus(await piOf(), eye, choice, wanted);
         }
         const [allSupplies, own] = await Promise.all([sources(), work === "answers" ? piOf() : Promise.resolve(undefined)]);
-        const before = accountsFrom(allSupplies, eye), hasPi = work === "answers" && piPayers(own, eye).length > 0, ownWork = asksOwn(eye, wanted);
+        const before = accountsFrom(allSupplies, eye), hasPi = work === "answers" && piPayers(own, eye).some(one => one.state === "ready"), ownWork = asksOwn(eye, wanted);
         if (hasPi && !wanted.model && !choice) return { choice, terms: null, blocked: blockedBy("no-choice", "还没有选择模型。", "No model has been chosen yet.") };
         if ("why" in before && !ownWork) return { choice, terms: null, blocked: before };
         const catalogue = ownWork ? unlisted : await catalogueOr(eye.signal);
