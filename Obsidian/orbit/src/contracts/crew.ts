@@ -1,9 +1,9 @@
 import {
   collection, dialog, flag, key, list, maybe, moment, number, one, operation, orNull, point, Refusal, setting, settingsPart, shape, text, whole, writes,
-  type Look, type Of, type Rec, type Speaker, type Words,
+  type Key, type Look, type Of, type Rec, type Speaker, type Words,
 } from "../kernel/index.ts";
-import type { Handoff, State, Why } from "./agent.ts";
-import type { RequestKey } from "./mention.ts";
+import type { Handoff, State, Terms, Why } from "./agent.ts";
+import type { Ask, RequestKey } from "./mention.ts";
 import { processes } from "./services.ts";
 
 export const crewLimits = {
@@ -54,7 +54,7 @@ export const piPlans = {
 } as const;
 export type PiPlan = keyof typeof piPlans;
 export const maxPiProfiles = 100;
-const piSlot = whole(0, maxPiProfiles), piPlan = one(...Object.keys(piPlans) as PiPlan[]);
+const piSlot = whole(0, maxPiProfiles, { zh: "哪个 Pi 登录", en: "Which sign-in of Pi" }), piPlan = one(...Object.keys(piPlans) as PiPlan[]);
 const piSelection = shape({ slot: piSlot, add: maybe(piPlan) });
 export type PiSelection = Of<typeof piSelection>;
 const piProfile = shape({ slot: piSlot, plans: list(piPlan, maxPiProfiles), ready: flag() });
@@ -156,6 +156,7 @@ export const programModel = shape({
   name: text(120),
   levels: list(text(40), 16),
   blocked: orNull(wordsShape),
+  sees: maybe(flag({ zh: "能否读图片", en: "Whether it reads pictures" })),
 });
 export type ProgramModel = Of<typeof programModel>;
 
@@ -402,10 +403,10 @@ export const disconnectProgram = operation({
   agent: "may",
   name: { zh: "断开 Agent 程序", en: "Disconnect an agent program" },
   what: {
-    zh: "从现在起不再把问题交给这个程序，正在进行的回答也会停止。",
-    en: "From now on no question goes to this program, and an answer it is working on stops.",
+    zh: "从现在起不再把问题交给这个程序，正在进行的回答也会停止。对 Pi 可以只断开其中一个登录，不写就断开全部。",
+    en: "From now on no question goes to this program, and an answer it is working on stops. Of Pi one sign-in can be disconnected; without it all of them are.",
   },
-  input: shape({ kind: one(programKinds) }),
+  input: shape({ kind: one(programKinds), slot: maybe(piSlot) }),
   writes: [writes(programs, { fields: ["agreed"] })],
   example: { input: { kind: "claude" } },
 });
@@ -597,6 +598,23 @@ export const programsHere = point<Record<never, never>, ProgramsHere>({
   id: "agent.programs-here", feature: "agent.programs", name: { zh: "这台电脑上的 Agent 程序", en: "Agent programs on this computer" }, eager: true,
 });
 
+const ofPi = /^pi-(\d{1,3})\/(.+)$/;
+/** A model as one sign-in of the person's own Pi offers it to AlphainO: `pi-1/openai-codex/gpt-6.2`. What stands before the first slash is the sign-in, so the same model elsewhere is another choice. */
+export const piModel = (slot: number, model: string): string => `pi-${slot}/${model}`;
+export function piModelOf(name: string | null | undefined): { readonly slot: number; readonly model: string } | null {
+  const [, slot, model] = ofPi.exec(name ?? "") ?? [];
+  return slot && model ? { slot: Number(slot), model } : null;
+}
+
+/** One sign-in of the person's own Pi. `blocked` says why it can't answer now, and then it has no models. */
+export interface PiAccount {
+  readonly provider: string;
+  readonly account: Key<"account">;
+  readonly label: string;
+  readonly notice: Words;
+  readonly models: readonly ProgramModel[];
+  readonly blocked: Words | null;
+}
 export interface PiTool { readonly name: string; readonly description: string; readonly parameters: Readonly<Record<string, unknown>> }
 export interface PiPicture { readonly data: string; readonly mimeType: string }
 export interface PiCall { readonly name: string; readonly input: Readonly<Record<string, unknown>> }
@@ -613,3 +631,14 @@ export interface PiErrand {
   question(): Promise<{ readonly text: string; readonly pictures?: readonly PiPicture[] } | { readonly why: Why }>;
   say(whole: string): void;
 }
+/** The way by which AlphainO answers with a sign-in that only the person's own Pi holds. It serves his own questions on his own computer and nobody else's. */
+export interface OwnPi {
+  /** Why no Pi can answer on this device, or null. */
+  readonly blocked: Words | null;
+  accounts(seen: Pick<Look, "get" | "all">): readonly PiAccount[];
+  terms(ask: Ask, wish: { readonly model: string; readonly thinking: string | null }): Terms;
+  answer(errand: PiErrand): Promise<{ readonly text: string } | { readonly why: Why }>;
+}
+export const ownPi = point<Record<never, never>, OwnPi>({
+  id: "agent.own-pi", feature: "agent.programs", name: { zh: "用自己在 Pi 中的登录回答", en: "Answering with one’s own sign-in in Pi" }, eager: true,
+});

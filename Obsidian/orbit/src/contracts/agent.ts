@@ -5,7 +5,7 @@ import {
 import { happened } from "./activity.ts";
 import { atOnce, dailyRemote, listParts, startPart, stopPart, swarmParts, updatePart, type Crew, type PartWorker } from "./crew.ts";
 import { answerGift, answering, answers, confirmAnswer, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
-import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, programKinds, programPaths, programs, programsHere, programsSettingsPart, scanPrograms, swarmDialog, type CostRecord } from "./crew.ts";
+import { askProgram, connectProgram, costRecord, disconnectProgram, listPrograms, maxMinutes, noteModels, ownPi, programKinds, programPaths, programs, programsHere, programsSettingsPart, scanPrograms, swarmDialog, type CostRecord } from "./crew.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { below, comments, threads, visibleComment, visibleThread, type CommentKey, type ThreadKey } from "./comment.ts";
 import { tasks } from "./task.ts";
@@ -735,7 +735,7 @@ export const agentModule = contract({
     answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, purgeAnswers, purgeAskBack, purgeProposal, purgeRequests, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, startRequest, stopPart, stopRequest, undoProposal, updatePart, viewAnswer,
   },
   signals: [requestEnded],
-  points: [answering, belowAnswer, consents, desk, drivers, permission, programsHere, requestCopies, requestsView, runJournal],
+  points: [answering, belowAnswer, consents, desk, drivers, ownPi, permission, programsHere, requestCopies, requestsView, runJournal],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
@@ -753,6 +753,7 @@ export const agentModule = contract({
     give(drivers, { id: "agent.program-codex", feature: "agent.programs", data: { agent: "codex", sends: askProgram } }),
     give(drivers, { id: "agent.program-pi", feature: "agent.programs", data: { agent: "pi", sends: askProgram } }),
     programsSettingsPart,
+    give(ownPi, { id: "agent.own-pi-here", feature: "agent.programs", data: {} }),
     give(programsHere, { id: "agent.programs-now", feature: "agent.programs", data: {} }),
     give(belowAnswer, { id: "agent.proposals-below", feature: "agent.proposals", data: { order: 6 } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),
