@@ -1,3 +1,6 @@
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { watchPoint } from "../../shared/points.ts";
+import { creditedBy } from "../../shared/record-credit.ts";
 import { oldFiles } from "./old.ts";
 import {
   canRegisterPath,
@@ -103,6 +106,9 @@ export default implement(documentModule, async context => {
     }
     if (context.signal.aborted) throw new Refusal("off", '"document" was switched off', { module: documentModule.id });
   }
+  let identity: IdentityReads | undefined;
+  context.defer(watchPoint(context, identityReads, code => { identity = code; }).dispose);
+  const nameOf = creditedBy(context, () => identity);
   const privacy = (path: string) => guarded && !guard ? "unknown" : pagePrivacy(context.workspace, path, guard);
   const noteScope = createScopeController(context, context.has(vaultIgnores) ? context.use(vaultIgnores) : undefined);
   let lifecycleRunning = false;
@@ -674,8 +680,8 @@ export default implement(documentModule, async context => {
             const deletedRow = liveRow ? undefined : eye.deleted(registeredFiles, root);
             const goneStamp = eye.wrote(registeredFiles, root, "gone") ?? liveRow?.$.last ?? deletedRow?.$.last;
             const meta = lifecycle
-              ? findLifecycleDeletionMeta(lifecycle.moves, lifecycle.outcomeOf, state.keys, state.path, goneStamp)
-              : extractDeletionMeta(goneStamp);
+              ? findLifecycleDeletionMeta(lifecycle.moves, lifecycle.outcomeOf, state.keys, state.path, goneStamp, nameOf)
+              : extractDeletionMeta(goneStamp, nameOf);
             return {
               ...state,
               ...(meta.at !== undefined ? { at: meta.at } : {}),
@@ -750,7 +756,7 @@ export default implement(documentModule, async context => {
         if ("file" in input) {
           const answer = answerForKey(input.file);
           if (answer.is !== "unknown" || !lifecycle) return answer;
-          return answerFromLifecycle(resolveLifecycleByKey(lifecycle.moves, lifecycle.outcomeOf, [input.file]), input.file, null) ?? answer;
+          return answerFromLifecycle(resolveLifecycleByKey(lifecycle.moves, lifecycle.outcomeOf, [input.file], nameOf), input.file, null) ?? answer;
         }
 
         const clean = assertValidPath(input.path);
@@ -769,7 +775,7 @@ export default implement(documentModule, async context => {
           if (answer.is !== "unknown") return answer;
         }
         if (lifecycle) {
-          const fromLifecycle = answerFromLifecycle(resolveLifecycleByPath(lifecycle.moves, lifecycle.outcomeOf, clean), null, clean);
+          const fromLifecycle = answerFromLifecycle(resolveLifecycleByPath(lifecycle.moves, lifecycle.outcomeOf, clean, nameOf), null, clean);
           if (fromLifecycle) return fromLifecycle;
         }
         return { is: "unknown", key: null, path: clean };

@@ -4,7 +4,9 @@ import { limits, type Found, type WaitingSource } from "../../contracts/inbox.ts
 import type { Eye, Key, Watch } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { shortLine } from "../../shared/whole-text.ts";
-import { creditsProof, proofNeedsSign, proofOf, type ProofSource, type StampedRow } from "./proof.ts";
+import { type StampedRow } from "./proof.ts";
+import { creditsProof, proofOf, type ProofSource } from "../../shared/record-credit.ts";
+import { proofNeedsSign } from "../../shared/record-proof.ts";
 import { matchesScope, type PrivacyCheck } from "./privacy.ts";
 import { standingOf } from "./rules.ts";
 import { replyIn } from "./window/sending.ts";

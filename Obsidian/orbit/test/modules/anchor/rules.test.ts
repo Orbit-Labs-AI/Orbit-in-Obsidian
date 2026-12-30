@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { evidence as evidenceSchema, rivalChoices, type Evidence, type FileKey, type OldPassage, type PassageRow } from "../../../src/contracts/anchor.ts";
-import type { Act, Revision, Stamp } from "../../../src/kernel/index.ts";
+import type { Revision, Stamp } from "../../../src/kernel/index.ts";
 import { choicesOf, projectWas } from "../../../src/shared/passage/report.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spanOf, spotOf, nameOf as shortNameOf } from "../../../src/shared/markdown/place.ts";
 import type { MarkdownTree } from "../../../src/shared/markdown/tree.ts";
 import {
-  choiceHistoryOf,
   digest,
   digestOld,
   evidenceOf,
@@ -61,6 +60,8 @@ function selectOnce(tree: MarkdownTree, words: string) {
   assert.ok(from >= 0 && tree.text.indexOf(words, from + 1) < 0, words);
   return spotAt(tree, { from, to: from + words.length })!;
 }
+
+const writer = (stamp: Stamp) => stamp.by?.person ?? null;
 
 test("an old digest is the whole SHA-256 of the words and a new one its first 16 letters", () => {
   for (const sample of ["", "abc", "黑腹滨鹬在崇明东滩平均停留 9 天。"]) {
@@ -202,7 +203,7 @@ test("long selection changed in its middle is detected and surrogate cuts stay v
   assert.deepEqual(evidenceSchema.check(surrogateEv, "read"), surrogateEv);
 });
 
-test("choicesOf and choiceHistoryOf preserve original, competing choices, and chronological acts", () => {
+test("choicesOf and projectWas keep the original and competing choices, and name only whom somebody has proven", () => {
   const tree = read("# Harbour\n\nThe fee is 40 crowns.\n\nThe pump team meets Monday.\n\nSkippers report cargo.\n");
   const since = versionOf(tree);
   const orig = evidenceOf(tree, FILE, selectOnce(tree, "40 crowns"), since);
@@ -216,7 +217,7 @@ test("choicesOf and choiceHistoryOf preserve original, competing choices, and ch
       { is: "other-value", field: "chosen", value: null, wrote: stamp("bo", "dev-2.2", "2026-12-29T01:05:00.000Z", "dev-2") },
     ],
   });
-  const choices = choicesOf(row, stamp("ann", "dev-1.2", "2026-12-29T01:04:00.000Z", "dev-1"), rivalChoices(row));
+  const choices = choicesOf(row, stamp("ann", "dev-1.2", "2026-12-29T01:04:00.000Z", "dev-1"), rivalChoices(row), writer);
   assert.deepEqual(
     choices.map(one => ({ take: one.take, original: one.original, by: one.by, text: one.text })),
     [
@@ -225,36 +226,9 @@ test("choicesOf and choiceHistoryOf preserve original, competing choices, and ch
     ],
   );
 
-  const acts: Act[] = [
-    {
-      v: 1, act: "dev-1.1", n: 1, at: "2026-12-29T01:00:00.000Z", by: { person: "ann" }, device: "dev-1", via: "window", op: "anchor.create",
-      do: [{ in: "anchor.passages", id: row.key, made: true, seen: [], set: { file: FILE, read: orig } }],
-    },
-    {
-      v: 1, act: "dev-1.2", n: 2, at: "2026-12-29T01:04:00.000Z", by: { person: "ann" }, device: "dev-1", via: "window", op: "anchor.move",
-      do: [{ in: "anchor.passages", id: row.key, seen: ["dev-1.1"], set: { chosen: c1 } }],
-    },
-    {
-      v: 1, act: "dev-2.2", n: 2, at: "2026-12-29T01:05:00.000Z", by: { person: "bo" }, device: "dev-2", via: "window", op: "anchor.move",
-      do: [{ in: "anchor.passages", id: row.key, seen: ["dev-1.1"], set: { chosen: null } }],
-    },
-    {
-      v: 1, act: "dev-1.3", n: 3, at: "2026-12-29T01:06:00.000Z", by: { person: "ann" }, device: "dev-1", via: "window", op: "anchor.move",
-      do: [{ in: "anchor.passages", id: row.key, seen: ["dev-1.2", "dev-2.2"], set: { chosen: c2 } }],
-    },
-  ];
-  const history = choiceHistoryOf(row, acts);
-  assert.deepEqual(
-    history.map(one => ({ op: one.op, by: one.by, original: one.original, text: one.text })),
-    [
-      { op: "anchor.create", by: "ann", original: true, text: "40 crowns" },
-      { op: "anchor.move", by: "ann", original: false, text: "pump team" },
-      { op: "anchor.move", by: "bo", original: true, text: "40 crowns" },
-      { op: "anchor.move", by: "ann", original: false, text: "Skippers report" },
-    ],
-  );
-
-  const was = projectWas(row);
+  const was = projectWas(row, writer);
+  assert.equal(projectWas(row, () => null)?.pointedBy, "", "what nobody has proven names nobody");
+  assert.ok(choicesOf(row, stamp("ann", "dev-1.2", "2026-12-29T01:04:00.000Z", "dev-1"), rivalChoices(row), () => null).every(one => one.by === ""));
   assert.equal(was?.text, "40 crowns");
   assert.equal(was?.pointedBy, "ann");
 

@@ -1,3 +1,4 @@
+import { perObject } from "../memo.ts"
 import type { Block, MarkdownTree, Span } from "./tree.ts"
 import { cellByColumn, columnName, columnOf } from "./table.ts"
 import { outlast } from "./edits.ts"
@@ -467,12 +468,11 @@ function sectionsOf(units: Units): { readonly head: (Unit | null)[]; readonly en
 }
 
 interface Pairing { readonly pairs: ReadonlyMap<Unit, { readonly unit: Unit; readonly by: How }>; readonly doubts: ReadonlyMap<Unit, readonly Unit[]>; readonly near: ReadonlyMap<Unit, Unit> }
-const pairings = new WeakMap<MarkdownTree, WeakMap<MarkdownTree, Pairing>>()
+const pairings = perObject((before: MarkdownTree) => perObject((after: MarkdownTree) => pairUnits(before, after)))
+export const pair = (before: MarkdownTree, after: MarkdownTree): Pairing => pairings(before)(after)
 
 /** Two texts and nobody who saw the edits between them. A pair is made only when nothing else could be meant. */
-export function pair(before: MarkdownTree, after: MarkdownTree): Pairing {
-  const cached = pairings.get(before)?.get(after)
-  if (cached) return cached
+function pairUnits(before: MarkdownTree, after: MarkdownTree): Pairing {
   const a = unitsOf(before), b = unitsOf(after)
   const pairs = new Map<Unit, { unit: Unit; by: How }>(), doubts = new Map<Unit, readonly Unit[]>(), near = new Map<Unit, Unit>()
   const twinsOf = (was: Unit) => (b.by.get(was.key) ?? []).filter(now => now.block.kind === was.block.kind)
@@ -637,10 +637,7 @@ export function pair(before: MarkdownTree, after: MarkdownTree): Pairing {
     doubts.set(was, alike.slice(0, 5).map(({ now }) => now))
   }
 
-  const result = { pairs, doubts, near }
-  if (!pairings.has(before)) pairings.set(before, new WeakMap())
-  pairings.get(before)!.set(after, result)
-  return result
+  return { pairs, doubts, near }
 }
 /** Positions of a longest rising run: the landmarks that kept their order. */
 export function rising(values: readonly number[]): Set<number> {
