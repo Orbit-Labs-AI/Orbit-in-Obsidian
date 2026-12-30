@@ -34,7 +34,8 @@ export default async function inboxMessages(stage: Stage): Promise<void> {
   const boardClean = new Set(await cleanHeights(stage, VIEW, maxRowH));
   const shared = inboxClean.filter(h => boardClean.has(h));
   if (!shared.length) throw new Error("no shared clean height for inbox and board under " + maxRowH);
-  const height = shared[shared.length - 1]!;
+  /** All rows of both windows end above this; more height would only be empty. */
+  const enough = 545, height = shared.filter(h => h <= enough).at(-1) ?? shared[0]!;
 
   await stage.call("inbox.open", {});
   let wide = SIDE;
