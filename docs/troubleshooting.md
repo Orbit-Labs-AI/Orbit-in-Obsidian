@@ -106,7 +106,17 @@ Git for Windows changes line endings unless told otherwise. The files on the dis
 
 ## Private content is refused or has moved
 
-- Nothing private is written in a team that uses Git. Orbit could not make sure that Git leaves the private folders out ([what it checks](privacy.md#private-work-in-a-team-that-uses-git)). If it could not add the rule itself, look whether `.git/info/exclude` can be changed, and whether a line such as `!Orbit-Ob/private/` in `.gitignore` brings the folders back. If the history is incomplete, run `git fetch --unshallow` and reload Orbit. If Git tracks private files now, a maintainer has to take them out of Git and leave the files themselves alone. As long as the history contains private files, nothing private can be written in this repository; don't delete files of Git by hand. On a phone or tablet it is never possible in such a team.
+In a team that uses Git, Orbit writes nothing private as long as it can't make sure that Git leaves the private folders out ([what it checks](privacy.md#private-work-in-a-team-that-uses-git)). On a phone or tablet this is always so. On a computer, it depends on the reason:
+
+| Reason | What to do |
+| --- | --- |
+| The rule that ignores the folders is missing, and Orbit could not add it | Look whether `.git/info/exclude` can be changed, and whether a line such as `!Orbit-Ob/private/` in `.gitignore` brings the folders back |
+| The clone lacks part of the history | Run `git fetch --unshallow` and reload Orbit |
+| Git tracks private files now | A maintainer has to take them out of Git and leave the files themselves alone |
+| The history contains private files | As long as it does, nothing private can be written in this repository. Don't delete files of Git by hand |
+
+In other cases:
+
 - Private and shared changes are refused together. Save the private change first, then the shared one without a link to anything private.
 - An agent can't read a private file. Others could see its answer. Ask in a private chat, and don't move the file into a shared folder for it.
 - A file that Git ignores has moved. **Sort Git-ignored files** has put it into the private folder, under the same path.
@@ -114,7 +124,7 @@ Git for Windows changes line endings unless told otherwise. The files on the dis
 ## Files are too large, or there is no room
 
 - A private attachment can have 20 MB at most. With Obsidian Sync's Standard plan, files above 5 MB may stay on this device; Orbit tells you when a private file is that large.
-- Before sync replaces a file, Orbit keeps the old version for 30 days, 512 MiB and 20,000 versions at most. If there is no room for another, it does not replace the file, and yours stays as it is. The oldest versions go by themselves after 30 days; there is no page yet to look through them or delete them. Make room if the disk is full, and don't delete Orbit's storage by hand.
+- Before sync replaces a file, Orbit keeps the old version for 30 days, up to [a fixed amount](privacy.md#what-is-stored-where). If there is no room for another, it does not replace the file, and yours stays as it is. The oldest versions go by themselves after 30 days; there is no page yet to look through them or delete them. Make room if the disk is full, and don't delete Orbit's storage by hand.
 
 ## Export
 

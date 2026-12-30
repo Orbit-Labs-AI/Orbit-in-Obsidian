@@ -6,13 +6,15 @@ Run **Open identity and devices** to choose which of your devices can ask an age
 
 ## See your agents
 
-**Agents here** lists local agents, including **AlphainO**. It works on computers, phones and tablets without another program. [Ask from a note](ask-agent.md) or [start a chat](chat.md). To rename a local agent, choose **Rename**, enter 1 to 40 characters and press Enter or click outside to save. Escape cancels.
+**Agents here** lists local agents, including **AlphainO**. It works on computers, phones and tablets without another program. [Ask from a note](ask-agent.md) or [start a chat](chat.md). To rename a local agent, choose **Rename**, enter a name and press Enter or click outside to save. Escape cancels.
+
+To let your other devices ask an agent on this one:
 
 1. In **Identity and devices**, [compare codes and confirm both devices](settings.md#your-name-and-your-devices). The switch may be missing without a device key or another device.
 2. On the device that runs the agent, press **Allow requests**. The row lists devices that can ask or says **Allowed, but no other device can ask it yet**. On the sending device, look under **Agents on your other devices**.
 3. Press **Stop answering** to return to **Used on this device only**.
 
-After restoring a backup, **Paused for other devices** means you need to **Confirm this device**. This confirms the device you’re using, not its former identity. Orbit allows requests only if all valid signed copies of the device record agree. If the agent was off, allow requests again.
+After restoring a backup, **Paused for other devices** means you need to **Confirm this device**. This confirms the device you’re using, not its former identity. If the signed copies of the device record disagree, requests stay blocked. If the agent was off, allow requests again.
 
 ## Say what an agent may do alone
 
@@ -28,13 +30,11 @@ Type `@` to choose a tool or skill for a question. A skill gives instructions, n
 
 For connected tools, reversible changes normally go ahead. Permanent deletion, sending outside Orbit, changing rights or limits and changes from external links normally require approval. Under **When agents ask me first**, check exceptions for each agent. You can require approval for a kind of change or remember permission for a particular place. Permission to share private material lasts only for that conversation. Use **Restore default** or **Ask again** to remove an exception.
 
-Check the list below an answer to see what changed, including changes made before a stop. For notes of at least 600 characters, Orbit flags a reduction of at least 25% or a rewrite that keeps under 60% of the lines. Choose **See note changes** before deciding whether to undo.
+Check the list below an answer to see what changed, including changes made before a stop. If a longer note was shortened a lot or largely rewritten, Orbit marks it. Choose **See note changes** before deciding whether to undo.
 
 ## Let your agent act when something happens
 
-Under **Automations**, choose **Add**. Edit the example to say what AlphainO should do when a task is created. Check the model and paying account, then press **Turn on**. Only you can enable it. Changing the request, model or account requires new approval. To stop it, choose **Change**, then **Turn off**.
-
-On this device, AlphainO reads and replies in a task comment once per eligible event, up to 20 times a day. Private tasks, actions by agents or automations, and undone actions don’t trigger it. An event waiting a day without starting is skipped.
+AlphainO can answer by itself whenever you create a task. Under **Automations**, choose **Add** and say what it should do. Only you can turn a rule on. The steps, the limits and what doesn’t start a rule are in [Let something happen by itself](automate.md#make-a-rule).
 
 ## Let Claude Code, Codex, Pi or Antigravity work here
 

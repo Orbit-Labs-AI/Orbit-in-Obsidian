@@ -8,7 +8,7 @@ import { addDays, localDay } from "../../src/shared/day.ts";
 import { formatDay } from "../../src/ui/parts/date-field/calendar.ts";
 import { collectText, validateDocxPackage } from "../modules/export/word/ooxml-validator.ts";
 import { openOrbitApp } from "./app.ts";
-import { Hand, MOD } from "./hand.ts";
+import { Hand, MOD, pastFirstPage } from "./hand.ts";
 
 const { shots } = appCheckArgs(), ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const;
 const TYPED = [
@@ -223,8 +223,8 @@ const complete = (text: string) => {
 try {
   await step("install", { writes: true }, async () => {
     await start(true);
+    await pastFirstPage(hand, "install");
     await hand.until("the quiet look notice", () => document.querySelector(".orbit-toast-card"));
-    assert.equal(await hand.run(() => !!document.querySelector(".orbit-setting-sheet")), false, "install opened a first-start dialog");
     await look("1-first-notice", ".orbit-toast-card");
   });
   await step("write a note", { needs: ["install"], writes: true }, async () => {
@@ -388,7 +388,7 @@ try {
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 600, deviceScaleFactor: 1, mobile: false });
     await hand.run(() => { (window as any).app.changeTheme("obsidian"); });
     await holds();
-    assert.equal(await hand.run(() => !!document.querySelector(".orbit-setting-sheet")), false, "the first page came again");
+    await pastFirstPage(hand, "restart");
   });
   await step("the note after the restart", { needs: ["write a note", "close and open again"] }, async () => {
     await openNote(path);

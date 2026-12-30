@@ -22,13 +22,21 @@
     white-space: nowrap;
   }
 
-  .orbit-schedule-nav {
-    gap: 4px;
+  .orbit-schedule-toolbar {
+    flex-wrap: wrap;
   }
 
-  .orbit-schedule-controls,
-  .orbit-schedule[data-narrow] .orbit-schedule-range {
+  .orbit-schedule-nav {
+    gap: 4px;
+    flex: none;
+  }
+
+  .orbit-schedule-controls {
     margin-inline-end: auto;
+  }
+
+  .orbit-schedule[data-narrow] .orbit-schedule-nav {
+    margin-inline-start: auto;
   }
 
   .orbit-schedule-nav > .orbit-button {
@@ -51,8 +59,7 @@
     font-weight: 600;
     line-height: 1.35;
     font-variant-numeric: tabular-nums;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    flex: none;
   }
 
   .orbit-schedule[data-mode="narrow"] .orbit-disclosure-word {

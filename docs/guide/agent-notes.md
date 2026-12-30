@@ -25,8 +25,8 @@ The review line offers **Undo** until a later change prevents it. If you see **A
 
 - After **Changes requested**, you or the agent can edit the note and choose **Mark revised** to start the next round. In the dialog, expand **Comments** for discussion since the review began and **History** for earlier rounds and decisions.
 - Editing the body or a non-exempt property, even outside Obsidian, changes **Approved** to **Approved, changed since**. The note returns to the inbox 5 minutes after the last edit. Deleting it ends the approval.
-- Changes only to **Review-exempt properties** don’t affect approval. The defaults are `Status`, `Reviewer`, `updated` and `modified`. Orbit also ignores line endings, the byte order mark and its own older colored status line. It hides that line without deleting it. Text you write in its place stays visible and counts as an edit.
+- Changes only to **Review-exempt properties** don’t affect approval. The defaults are `Status`, `Reviewer`, `updated` and `modified`. The colored status line of an older Orbit doesn’t count either. Orbit hides that line without deleting it; text you write in its place stays visible and counts as an edit.
 
-Use **What changed** to compare **The version you reviewed** or **The approved version** with **The version now**, even without Git. Orbit names the properties if only those changed. It records the decision but saves text for comparison only up to 2,000,000 characters. If the note is longer or the text hasn’t synced yet, the dialog explains why it can’t compare versions.
+Use **What changed** to compare **The version you reviewed** or **The approved version** with **The version now**, even without Git. Orbit names the properties if only those changed. If a note is too long to compare or its text hasn’t synced yet, the dialog says so; the decision itself is kept.
 
 To start a new round after approval, choose **Reopen** under **More** or run **Reopen review**. To stop a pending review, choose **Withdraw review** under **More**. Earlier rounds and answers stay in the history.

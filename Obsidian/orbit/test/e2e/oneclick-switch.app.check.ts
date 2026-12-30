@@ -3,7 +3,7 @@ import { appCheckArgs } from "../kit/app-parts.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MOD } from "./hand.ts";
+import { MOD, pastFirstPage } from "./hand.ts";
 import { closeAnyModal, fileDigest, markdownDigests, openLegacyVault, pressNamed, trustVault, visibleText, waitAwake, waitFor } from "./walk-kit.ts";
 
 export const appParts = ["solo", "stopped"] as const;
@@ -108,6 +108,7 @@ try {
     await pressNamed(hand, "Switch and reload", ".orbit-dialog", "切换并重新加载");
   }
   await waitAwake(hand, "orbit:board.open");
+  await pastFirstPage(hand, "install");
   await hand.until("the switch dialog is gone", () => ![...document.querySelectorAll<HTMLElement>(".orbit-dialog")].some(one => one.getClientRects().length > 0) || !document.querySelector(".orbit-dialog"));
   await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.still(); });
   await hand.picture("5-awake");
