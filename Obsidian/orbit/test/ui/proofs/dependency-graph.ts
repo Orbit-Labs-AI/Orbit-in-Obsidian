@@ -103,6 +103,19 @@ export const dependencyGraph: readonly Proof[] = [
     await screen.rest();
     assert.deepEqual(await screen.run(root => [document.querySelector(`${root}-now`)?.getAttribute("aria-pressed"), document.querySelectorAll(`${root}-item[data-near]`).length, document.querySelector(`${root}-meta`)?.textContent], root), ["true", 2, "现在可以开始日期矛盾 3已结束 15 项"], "the caption above the first column marks what can be done now");
   } },
+  { name: "the narrow goal says tomorrow once and retains the date on the time element", async run({ screen }) {
+    const due = await screen.run(() => {
+      const due = orbit.causes.uglyGoals.find(goal => goal.task === "U-001")!.due!, before = new Date(due + "T12:00:00");
+      before.setDate(before.getDate() - 1);
+      orbit.host.clock.now = () => before.getTime();
+      return due;
+    });
+    await open(screen, 390);
+    assert.deepEqual(await screen.run(root => {
+      const at = document.querySelector<HTMLTimeElement>(`${root}-day time`)!;
+      return [at.textContent, at.dateTime];
+    }, root), ["明天截止", due]);
+  } },
   { name: "the whole goal is visible and a long person gives way to the day; a warning shares the first line of folded steps", async run({ screen }) {
     await screen.size(768, 900, true);
     await screen.run(() => {
@@ -121,7 +134,7 @@ export const dependencyGraph: readonly Proof[] = [
       const warning = document.querySelector<HTMLElement>(`${root}-word-count > .orbit-icon:first-child`)!, range = document.createRange();
       range.selectNodeContents(warning.nextSibling!);
       const first = range.getClientRects()[0]!, icon = warning.getBoundingClientRect();
-      return { whole: goal.scrollHeight <= goal.clientHeight + 1 && !goal.closest(`${root}-item`)!.querySelector("[data-whole]"), ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis", day: Math.abs(who.getBoundingClientRect().top - day.getBoundingClientRect().top) < 2 && day.scrollWidth <= day.clientWidth, joined: icon.top < first.bottom && icon.bottom > first.top, words: getComputedStyle(document.querySelector(`${root}-word-clip`)!).wordBreak };
+      return { whole: goal.scrollHeight <= goal.clientHeight + 1 && !goal.closest(`${root}-item`)!.querySelector(`${root}-whole`), ellipsis: who.scrollWidth > who.clientWidth && getComputedStyle(who).textOverflow === "ellipsis", day: Math.abs(who.getBoundingClientRect().top - day.getBoundingClientRect().top) < 2 && day.scrollWidth <= day.clientWidth, joined: icon.top < first.bottom && icon.bottom > first.top, words: getComputedStyle(document.querySelector(`${root}-word-clip`)!).wordBreak };
     }, root);
     assert.ok(seen.whole && seen.ellipsis && seen.day && seen.joined && seen.words === "normal", JSON.stringify(seen));
   } },
@@ -187,8 +200,8 @@ export const dependencyGraph: readonly Proof[] = [
       const name = document.querySelector<HTMLElement>(`${root}-goal-title`)!;
       const day = document.querySelector<HTMLElement>(`${root}-day`)!;
       name.style.maxInlineSize = "5em";
-      return name.title === name.textContent && name.scrollHeight <= name.clientHeight + 1
-        && name.clientHeight > 2 * parseFloat(getComputedStyle(name).lineHeight)
+      return name.title === name.textContent && name.scrollHeight > name.clientHeight
+        && name.clientHeight <= 2 * parseFloat(getComputedStyle(name).lineHeight) + 1
         && day.getBoundingClientRect().top < name.getBoundingClientRect().top + parseFloat(getComputedStyle(name).lineHeight);
     }, root), "a long goal retains its full name and leaves the day on the first line");
     await press(screen, leads("ended"));
