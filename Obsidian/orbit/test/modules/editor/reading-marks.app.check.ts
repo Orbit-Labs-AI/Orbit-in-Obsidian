@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, pastFirstPage, walk } from "../../e2e/hand.ts";
+import { Touch } from "../../e2e/touch.ts";
 import type { Probe } from "./reading-marks-contributor.ts";
 
 declare const readingProbe: Probe;
@@ -131,6 +132,32 @@ const pairedCost = async (path: string, marks: Probe["marks"][string]) => {
   return { opens: median(opens), changes: median(changes) };
 };
 
+const checkBadges = async (phone?: Touch) => {
+  const badge = { text: "1", icon: "message-square", label: "1 comment" };
+  await open("Proof.md", [{ id: "draft", stretch: "this «draft»" }, { id: "task", kind: "block", stretch: "«- Send the plan»", badge }, { id: "owner", stretch: "«our team»", badge }]);
+  for (const theme of ["light", "dark"]) {
+    await hand.run((theme: string) => {
+      document.body.classList.remove("theme-light", "theme-dark");
+      document.body.classList.add("theme-" + theme);
+    }, theme);
+    await new Promise(done => setTimeout(done, 250));
+    await hand.picture((phone ? "phone-" : "narrow-") + theme);
+  }
+  const seen = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".markdown-preview-view .orbit-note-mark-line")].map(block => {
+    const badge = block.querySelector<HTMLElement>(".orbit-note-mark-badge")!, high = block.getBoundingClientRect().height;
+    const fits = badge.getBoundingClientRect().height <= parseFloat(getComputedStyle(block).lineHeight);
+    badge.style.setProperty("display", "none", "important");
+    const grows = high - block.getBoundingClientRect().height;
+    badge.style.removeProperty("display");
+    return { id: block.dataset["orbitMarkId"], dotted: getComputedStyle(block).outlineStyle === "dotted", grows, fits };
+  }));
+  assert.deepEqual(seen, [{ id: "task", dotted: false, grows: 0, fits: true }, { id: "owner", dotted: true, grows: 0, fits: true }]);
+  const selector = '.orbit-note-mark-badge[data-orbit-mark-id="owner"]';
+  if (phone) await phone.tap(selector);
+  else await hand.reach("badge on the doubtful block", selector => document.querySelector(selector), selector);
+  await hand.until("the doubtful mark opens", () => readingProbe.presses.join() === "owner");
+};
+
 const steps: readonly (readonly [string, () => Promise<void>])[] = [
   ["the words that are meant are marked in every kind of block, at once and after the same marks are set again", async () => {
     let at = 0;
@@ -228,34 +255,22 @@ const steps: readonly (readonly [string, () => Promise<void>])[] = [
     console.log("Median extra stall in ms across alternating unmarked/marked pairs to limit machine load noise:", JSON.stringify({ big, list }));
     assert.ok(big.changes <= 30 && list.opens <= 200 && list.changes <= 50, JSON.stringify({ big, list }));
   }],
-  ["at phone width an icon badge fits on the line and a doubtful block has a dotted outline", async () => {
+  ["in a narrow desktop pane, icon badges fit the line and a doubtful block has a dotted outline", async () => {
     await hand.run(() => {
       const { workspace } = (window as any).app;
       workspace.leftSplit.collapse();
       workspace.rightSplit.collapse();
     });
     await size(360, 780);
-    const badge = { text: "1", icon: "message-square", label: "1 comment" };
-    await open("Proof.md", [{ id: "draft", stretch: "this «draft»" }, { id: "task", kind: "block", stretch: "«- Send the plan»", badge }, { id: "owner", stretch: "«our team»", badge }]);
-    for (const theme of ["light", "dark"]) {
-      await hand.run((theme: string) => {
-        document.body.classList.remove("theme-light", "theme-dark");
-        document.body.classList.add("theme-" + theme);
-      }, theme);
-      await new Promise(done => setTimeout(done, 250));
-      await hand.picture("phone-" + theme);
-    }
-    const seen = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".markdown-preview-view .orbit-note-mark-line")].map(block => {
-      const badge = block.querySelector<HTMLElement>(".orbit-note-mark-badge")!, high = block.offsetHeight;
-      const fits = badge.offsetHeight <= parseFloat(getComputedStyle(block).lineHeight);
-      badge.style.setProperty("display", "none", "important");
-      const grows = high - block.offsetHeight;
-      badge.style.removeProperty("display");
-      return { id: block.dataset["orbitMarkId"], dotted: getComputedStyle(block).outlineStyle === "dotted", grows, fits };
-    }));
-    assert.deepEqual(seen, [{ id: "task", dotted: false, grows: 0, fits: true }, { id: "owner", dotted: true, grows: 0, fits: true }]);
-    await hand.reach("badge on the doubtful block", () => document.querySelector('.orbit-note-mark-badge[data-orbit-mark-id="owner"]'));
-    await hand.until("the doubtful mark opens", () => readingProbe.presses.join() === "owner");
+    await checkBadges();
+  }],
+  ["on a phone, icon badges fit the line and tapping a doubtful block's badge opens it", async () => {
+    await hand.run(() => { (window as any).app.workspace.detachLeavesOfType("markdown"); });
+    const phone = new Touch(session);
+    await phone.emulate("phone");
+    await ready();
+    await pastFirstPage(hand);
+    await checkBadges(phone);
   }],
 ];
 await walk(session, hand, "marks in Reading view", async () => { await size(1100, 800); await ready(); }, steps);
