@@ -1,9 +1,11 @@
-import type { NoteMark, NoteMarkClick, NoteMarkHost } from "../../contracts/editor.ts";
+import type { NoteEditStep, NoteMark, NoteMarkClick, NoteMarkHost, NoteSpan } from "../../contracts/editor.ts";
 import { askBoxDialog, mentionModule, sameAddress, type Address, type MentionReads, type Target } from "../../contracts/mention.ts";
 import { openIdentity } from "../../contracts/identity.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { asWritten, Button, h, popover, type Live, type Screens } from "../../ui/index.ts";
-import { fieldTree, linked, namesIn, nowhere, read, type Names } from "./names.ts";
+import { parse, reparse } from "../../shared/markdown/parser.ts";
+import type { Change, MarkdownTree } from "../../shared/markdown/tree.ts";
+import { linked, namesIn, nowhere, read, touched, type Names, type Read } from "./names.ts";
 import { words } from "./words.ts";
 
 const skip = "button, code, pre, a, textarea, input, script, style, svg, math, mjx-container, .mjx-container, .math, .frontmatter, .metadata-container, .orbit-mention-name";
@@ -47,20 +49,46 @@ export function openCard(ui: Screens, names: Names, target: Address, event: Even
 export function buttons(roster: Live<Names>, open: MentionReads["open"], everyone = () => "Everyone") {
   return {
     watch(host: NoteMarkHost) {
-      const syntax = fieldTree();
-      const paint = () => {
-        const version = host.version, text = host.slice(0, host.length), names = roster.peek();
-        const marks: NoteMark[] = [];
-        if (/@|obsidian:\/\/orbit\?/.test(text)) {
-          for (const { from, to, target } of read(syntax(text), names, nowhere).names) {
-            if (!isAddress(target)) continue;
-            const title = display(names, target, everyone());
-            if (title) marks.push({ id: String(from), from, to, title, data: target, className: "orbit-mention-name", tone: "muted", attrs: { role: "button" } });
-          }
-        }
-        host.set(marks, version);
+      let tree: MarkdownTree | null = null, marks: NoteMark[] = [];
+      const markOf = ({ from, to, target }: Read, names: Names): NoteMark | null => {
+        if (!isAddress(target)) return null;
+        const title = display(names, target, everyone());
+        return title ? { id: String(from), from, to, title, data: target, className: "orbit-mention-name", tone: "muted", attrs: { role: "button" } } : null;
       };
-      const off = roster.subscribe(paint), end = host.onChange(paint);
+      const marksIn = (found: readonly Read[], names: Names): NoteMark[] => found.map(one => markOf(one, names)).filter((one): one is NoteMark => one !== null);
+      const publish = (next: NoteMark[]): void => { marks = next; host.set(marks, host.version); };
+      const full = (): void => {
+        const text = host.slice(0, host.length), names = roster.peek();
+        tree = parse(text);
+        publish(marksIn(/@|obsidian:\/\/orbit\?/.test(text) ? read(tree, names, nowhere).names : [], names));
+      };
+      const refresh = (): void => {
+        if (!tree || tree.text.length !== host.length) return full();
+        const names = roster.peek();
+        publish(marksIn(read(tree, names, nowhere).names, names));
+      };
+      const mapMark = (mark: NoteMark, step: NoteEditStep, ranges?: readonly NoteSpan[]): NoteMark | null => {
+        const from = step.mapPos(mark.from, 1), to = step.mapPos(mark.to, -1);
+        if (from >= to || ranges?.some(range => range.from < to && range.to > from)) return null;
+        return { ...mark, id: String(from), from, to };
+      };
+      const paint = (changed?: readonly NoteSpan[], step?: NoteEditStep): void => {
+        if (!tree || !changed || !step || step.origin === "disk" || changed.length > 20 || changed.some(span => span.to - span.from > 4096)) return full();
+        const changes: Change[] = [];
+        for (const span of changed) {
+          const from = step.invertedDesc.mapPos(span.from, -1), to = step.invertedDesc.mapPos(span.to, 1);
+          if (from < 0 || to < from) return full();
+          changes.push({ from, to, insert: host.slice(span.from, span.to) });
+        }
+        let next: MarkdownTree;
+        try { next = reparse(tree, changes); } catch { return full(); }
+        tree = next;
+        const ranges = touched(tree, changed), names = roster.peek();
+        const mapped = marks.map(mark => mapMark(mark, step, ranges)).filter((mark): mark is NoteMark => mark !== null);
+        const fresh = ranges.length ? marksIn(read(tree, names, nowhere, undefined, ranges).names, names) : [];
+        publish([...mapped, ...fresh].sort((a, b) => a.from - b.from));
+      };
+      const off = roster.subscribe(refresh), end = host.onChange((changed, step) => paint(changed, step));
       return () => { off(); end(); };
     },
     onClick({ mark, event }: Pick<NoteMarkClick, "mark" | "event">) {

@@ -360,3 +360,11 @@ test("this device's own unreadable file stays marked in log.unread during a scan
   assert.equal(orbit.store.log.unread.has(ownPath!), true);
   await orbit.close();
 });
+
+test("a host that only takes whole writes rejects flush asynchronously so .catch handles it", async t => {
+  const { computerHost } = await vault(t);
+  const k = kernel(await computerHost());
+  const outcome = (run: Promise<void>) => run.then(() => "resolved", (error: unknown) => error instanceof Error && /only accepts whole writes/.test(error.message) ? "rejected" : "wrong error");
+  assert.equal(await outcome(k.local.flush("kernel")), "rejected");
+  assert.equal(await outcome(k.local.rename("a", "b")), "rejected");
+});

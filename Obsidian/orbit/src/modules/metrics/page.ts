@@ -11,6 +11,7 @@ import { figureChoices, front, hasCourse, inFront } from "./front.ts";
 import { isFigure } from "./widgets/figures.ts";
 import { metricsOf, type Source } from "./sources.ts";
 import type { Seen, Widget } from "./widget.ts";
+import { metricPages } from "./pages-view.ts";
 import { dayOf, spanOf } from "./words.ts";
 
 const YEAR = 371, advanced: Words = ["高级", "Advanced"];
@@ -39,8 +40,9 @@ function lookOf(kept: unknown, input: Of<typeof openStatistics.input> | undefine
 
 export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
-    surface.title(words.title);
     const { life, ground } = surface, { language } = ground.host, look = lookOf(screen.look, screen.input as Of<typeof openStatistics.input> | undefined), now = today(ground, life);
+    const layer = metricPages({ surface, stay, screen, today: () => now.peek() as Day });
+    surface.title(derived(() => layer.isOpen() ? layer.title() : words.title));
     const centre = state(look.centre), grid = state(look.all), uncopied = state<State<string> | null>(null);
     const days = state(String(look.days)), day = state<Day | null>(null), again = state(0), arranging = state(false), table = state(false), shown = state<readonly string[] | null>(null), chosen = new Map<string, State<string>>();
     const together = stay.workspace.kind === "team";
@@ -165,6 +167,7 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
           onCommit: to => { if (to && to !== day.peek()) choose(to as Day); close(); }, onClear: () => {}, onClose: () => close(),
         } }) }) },
         ...rows ? [{ id: "metrics.copy", label: words.copy, icon: "copy", onPress: async () => { uncopied.value = await copyChartRows(ground, place.peek(), rows()); } }] : [],
+        layer.moreLine(),
       ];
     };
     const tools = (): readonly Tool[] => !grid.value ? scopeTool : [
@@ -182,6 +185,7 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       ];
     };
     return () => {
+      if (layer.isOpen()) return layer.page();
       const { coverage } = focus.value.answer ?? {}, error = period.error.value ?? single.error.value ?? year.error.value, tiles = shownTiles();
       const problem = Boolean(error) && (error instanceof Refusal ? pair(error.says) : words.failed), unread = !error && coverage?.history === "failed";
       const says = coverage?.says.filter(one => one.zh !== histories.failed.zh) ?? [];

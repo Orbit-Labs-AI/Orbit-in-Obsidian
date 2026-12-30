@@ -22,6 +22,15 @@
     box-shadow: 0 -4px 0 var(--orbit-ground);
   }
 
+  .orbit-dialog[data-short][data-keeps-head] .orbit-thread-head {
+    position: static;
+    box-shadow: none;
+  }
+
+  .orbit-dialog[data-short][data-keeps-head] .orbit-thread-foot {
+    z-index: 4;
+  }
+
   .orbit-thread-head-tools {
     grid-area: 1 / 2;
     margin-inline-start: auto;

@@ -1,5 +1,6 @@
+import { cursorLineEnd, cursorLineStart, selectLineEnd, selectLineStart } from "@codemirror/commands";
 import { Annotation, Compartment, EditorState, type Extension, type Text } from "@codemirror/state";
-import type { EditorView, ViewUpdate } from "@codemirror/view";
+import type { EditorView, KeyBinding, ViewUpdate } from "@codemirror/view";
 import { limits } from "../../shared/block/limits.ts";
 import type { FieldClock } from "./ports.ts";
 import type { Shape } from "./types.ts";
@@ -101,6 +102,11 @@ export function orbitFenceAt(doc: Text, head: number) {
   if (line.text.replace(FENCE_OPEN, "").trim() !== "orbit" || FENCE_OPEN.test(current.text)) return null;
   return { fence: block.sliceString(line.to + 1, current.from), prefix: current.text };
 }
+
+export const lineKeymap: readonly KeyBinding[] = [
+  { key: "Home", run: cursorLineStart, shift: selectLineStart },
+  { key: "End", run: cursorLineEnd, shift: selectLineEnd },
+];
 
 const MAY_JOIN = ["input.paste", "input.drop", "input.type", "input.merge", "input.complete", "set"] as const;
 

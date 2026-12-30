@@ -22,12 +22,16 @@ const hash = createHash("sha256").update(bytes).digest("hex");
 const options = { work: "vectors" } as const;
 const notes = { "Note.md": "a whale" };
 
+const programText = "synthetic llama.cpp", programBytes = new TextEncoder().encode(programText);
+const program = { url: "https://github.com/ggml-org/llama.cpp/releases/download/b1/llama-b1-bin-linux-x64.tar.gz", bytes: programBytes.length, sha256: createHash("sha256").update(programText).digest("hex"), kept: 40 };
+
 function fixture() {
   const state = {
     supported: true, free: 800_000_000, license: "apache-2.0", corrupt: false, cut: false,
-    requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "", order: [] as string[],
+    requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "", order: [] as string[], present: true, programSha: program.sha256,
     held: false, waiting: Promise.resolve(), staged: false, blocked: false, raw: "", failRun: false,
     pauseDownload: false, downloadSignal: undefined as AbortSignal | undefined, discard: Promise.resolve(), discarding: false,
+    metaRevision: "1".repeat(40), metaSha: hash, metaBytes: bytes.length,
     appended: Promise.withResolvers<void>(), closing: Promise.withResolvers<void>(),
   };
   const files: GemmaFiles = {
@@ -51,6 +55,7 @@ function fixture() {
   };
   const local = gemma(files, {
     available: async () => state.supported,
+    installed: async () => state.present,
     async run(file, inputs, { signal, leaves }) {
       state.order.push("run");
       if (file !== "partial") {
@@ -66,7 +71,7 @@ function fixture() {
   }, async (url, offset, most, signal) => {
     if (url.includes("/api/models/")) {
       state.requests.push("details");
-      const card = { sha: "1".repeat(40), cardData: { license: state.license }, siblings: [{ rfilename: "embeddinggemma-2-Q8_0.gguf", lfs: { sha256: hash, size: bytes.length } }] };
+      const card = { sha: state.metaRevision, cardData: { license: state.license }, siblings: [{ rfilename: "embeddinggemma-2-Q8_0.gguf", lfs: { sha256: state.metaSha, size: state.metaBytes } }] };
       return { status: 200, headers: {}, out: (async function* () { yield new TextEncoder().encode(state.raw || JSON.stringify(card)); })() };
     }
     match(url, /\/resolve\/1{40}\/embeddinggemma-2-Q8_0\.gguf$/);
@@ -83,7 +88,12 @@ function fixture() {
       yield state.corrupt ? new Uint8Array(most) : bytes.subarray(offset);
     }
     return { status: offset ? 206 : 200, headers: { "content-range": `bytes ${offset}-${bytes.length - 1}/${bytes.length}` }, out: receive() };
-  });
+  }, {
+    get build() { return { ...program, sha256: state.programSha }; },
+    async fetch(url, most) { state.order.push("fetch"); equal(url, program.url); equal(most, program.bytes); return programBytes; },
+    async install() { state.order.push("install"); },
+    async remove() { state.order.push("remove-program"); },
+  }, { revision: "1".repeat(40), file: "embeddinggemma-2-Q8_0.gguf", bytes: bytes.length, sha256: hash, licence: "apache-2.0" });
   const pressed = (signal = new AbortController().signal) => {
     let fresh = true;
     return local.for({ by: { person: "me" }, module: "model", signal, pressed: true, operation: "model.manage-local", takePress() { const yes = fresh; fresh = false; return yes; } });
@@ -127,6 +137,7 @@ test("the desktop Model and accounts row opens the consent sheet by a real butto
 
 test("Stop in the local search dialog aborts the pending download and discards it without reporting a problem", tags, async t => {
   const { local, state } = fixture(), dom = domHost(), life = new AbortController(), { signal } = life;
+  state.present = false;
   const world = new World(), device = new Device(world, modules.filter(part => part.of === modelModule));
   const fake = createFakeWorkers({ signal }), refused: unknown[] = [];
   const ui = { host: dom.host, here: dom.ground, stay: (until: AbortSignal) => device.orbit.stay(device.orbit.me, until) } as Screens;
@@ -152,6 +163,11 @@ test("Stop in the local search dialog aborts the pending download and discards i
   };
   await settle();
   await click("Check size on Hugging Face");
+  match(el.textContent ?? "", /llama\.cpp b13805/);
+  match(el.textContent ?? "", /github\.com/);
+  match(el.textContent ?? "", /outside the vault/);
+  match(el.textContent ?? "", /MIT/);
+  deepEqual(state.requests, ["details"]);
   state.pauseDownload = true;
   await click("Agree and download");
   equal(state.partial.length, 4);
@@ -294,11 +310,68 @@ test("disk headroom is rechecked at consent; a mismatched SHA-256 leaves no file
   deepEqual([state.staged, state.partial, state.installed], [false, [], ""]);
 });
 
+test("model weights come only from the revision and SHA-256 pinned in source, never metadata that names another file", tags, async () => {
+  const { pressed, state } = fixture();
+  state.metaRevision = "2".repeat(40);
+  await rejects(pressed().review(), { code: "broken" });
+  state.metaRevision = "1".repeat(40);
+  state.metaSha = "3".repeat(64);
+  await rejects(pressed().review(), { code: "broken" });
+  state.metaSha = hash;
+  state.metaBytes = bytes.length + 1;
+  await rejects(pressed().review(), { code: "broken" });
+  deepEqual(state.requests, ["details", "details", "details"]);
+  state.metaBytes = bytes.length;
+  state.corrupt = true;
+  const work = pressed().install((await pressed().review()).ticket);
+  await rejects((async () => { for await (const part of work) void part; })(), { code: "checksum" });
+  deepEqual([state.staged, state.installed, state.order], [false, "", ["release", "discard"]]);
+});
+
+test("the source pins the official EmbeddingGemma 2 revision, size and SHA-256", tags, async () => {
+  const { gemmaWeights } = await import("../../../src/platform/desktop/gemma.ts");
+  deepEqual(gemmaWeights, {
+    revision: "6ea3e3a309d12a4779cfda98b8c19800d2d5da71", file: "embeddinggemma-2-Q8_0.gguf",
+    bytes: 309855456, sha256: "2188ac1deca4b77dffefd603c2776a9d76d9d74ec01841392982ebb840b09135", licence: "apache-2.0",
+  });
+});
+
 test("what holds the model for the trial run is ended before the file is published", tags, async () => {
   const { pressed, state } = fixture();
   const work = pressed().install((await pressed().review()).ticket);
   while (!(await work.next()).done);
   deepEqual(state.order, ["run", "release", "publish", "release", "discard"]);
+});
+
+test("the offer names the program that runs the model when the computer has none, and a computer that has one gets no program", tags, async () => {
+  const { pressed, state } = fixture();
+  state.present = false;
+  const offer = await pressed().review();
+  deepEqual(offer.program, { name: "llama.cpp b13805", licence: "MIT", url: program.url, bytes: program.bytes });
+  equal(offer.reserve, 512 * 1024 * 1024 + program.bytes + program.kept);
+  deepEqual(state.requests, ["details"]);
+  state.present = true;
+  equal((await pressed().review()).program, undefined);
+});
+
+test("the program is fetched with the model after the same press: no space refuses before anything is fetched, a wrong SHA-256 leaves nothing", tags, async () => {
+  const { pressed, state } = fixture();
+  state.present = false;
+  const offer = await pressed().review();
+  state.free = offer.bytes + offer.reserve - 1;
+  await rejects(pressed().install(offer.ticket).next(), { code: "disk" });
+  deepEqual([state.requests, state.order], [["details"], []]);
+  state.free = offer.bytes + offer.reserve;
+  state.programSha = "0".repeat(64);
+  const work = pressed().install((await pressed().review()).ticket);
+  equal((await work.next()).value, bytes.length);
+  await rejects(work.next(), { code: "checksum" });
+  deepEqual([state.order, state.staged, state.installed], [["fetch", "release", "discard"], false, ""]);
+  state.programSha = program.sha256;
+  state.order.length = 0;
+  const again = pressed().install((await pressed().review()).ticket);
+  while (!(await again.next()).done);
+  deepEqual(state.order, ["fetch", "install", "run", "release", "publish", "release", "discard"]);
 });
 
 test("Stop before publication discards staged bytes and consumes the consent; a cut stream resumes at the exact byte", tags, async () => {
@@ -511,6 +584,43 @@ test("a source deleted while the local runtime is starting cannot be dispatched"
   doesNotMatch(state.prompts.join(" "), /removedmarker/);
   deepEqual(titles(await s.look("removedmarker")), []);
   deepEqual(state.requests, []);
+});
+
+test("turning local search off, choosing another model and Remove end the running server at once", tags, async t => {
+  const { local, state } = fixture();
+  state.installed = hash;
+  const s = await openSenses(t, { local });
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  state.order.length = 0;
+  await s.press(choose, { ...options, model: null });
+  ok(state.order.includes("release"));
+  state.order.length = 0;
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  state.order.length = 0;
+  const key = await s.add();
+  await s.use("vectors", key);
+  ok(state.order.includes("release"));
+  state.order.length = 0;
+  state.installed = hash;
+  await s.press(manageLocal, { action: "remove", ticket: hash });
+  ok(state.order.includes("release"));
+});
+
+test("the local row names the remote model search uses when there is no llama.cpp and still opens the fetch", tags, async t => {
+  const { local, state } = fixture();
+  state.supported = false;
+  const s = await openSenses(t, { local, notes }), key = await s.add();
+  await s.use("vectors", key);
+  const { box, opened } = await accounts(t, s);
+  const row = [...box.querySelectorAll<HTMLElement>(".orbit-setting-state, .orbit-setting-item")].find(one => one.textContent?.includes("EmbeddingGemma 2"));
+  ok(row, box.textContent ?? "");
+  match(row.textContent ?? "", /search by meaning uses/i);
+  doesNotMatch(row.textContent ?? "", /search goes by words/i);
+  const button = row.querySelector("button");
+  ok(button, "the row keeps the action that opens the local search sheet");
+  button.click();
+  await s.pass(50);
+  deepEqual(opened, [localSearch]);
 });
 
 for (const form of ["computer", "phone"] as const) test(`${form} without a runtime stays lexical rather than choosing a configured server`, tags, async t => {

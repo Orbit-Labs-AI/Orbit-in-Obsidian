@@ -218,23 +218,28 @@ export const localRemoveName = (bytes: number, usedByOthers: boolean): Words => 
   ? { zh: "只移除我的选择（模型文件留给其他成员）", en: "Remove only my choice (model file kept for another member)" }
   : { zh: `移除本机模型（释放 ${modelSize(bytes)}）`, en: `Remove local model (free ${modelSize(bytes)})` };
 
-const offer = (size: string): Words => ({
-  zh: `下载约 ${size} 的模型后，搜索还能找到措辞不同、意思相近的内容，全部在这台设备上处理。`,
-  en: `After a download of about ${size}, search also finds passages that say the same in other words, all on this device.`,
+const offer = (size: string, program?: { readonly name: string; readonly licence: string; readonly url: string }): Words => ({
+  zh: program ? `下载约 ${size}（含 ${program.name}，${program.licence}，来自 ${new URL(program.url).host}）后，搜索还能找到措辞不同、意思相近的内容，全部在这台设备上处理。` : `下载约 ${size} 的模型后，搜索还能找到措辞不同、意思相近的内容，全部在这台设备上处理。`,
+  en: program ? `After a download of about ${size} including ${program.name} (${program.licence}) from ${new URL(program.url).host}, search also finds passages that say the same in other words, all on this device.` : `After a download of about ${size}, search also finds passages that say the same in other words, all on this device.`,
 });
 
-function localLine(panel: LocalPanel): Line {
-  const info = panel.info.peek(), progress = panel.progress.peek(), total = panel.seen.peek()?.bytes;
+function localLine(panel: LocalPanel, vectors?: Out<typeof status>): Line {
+  const info = panel.info.peek(), progress = panel.progress.peek(), seen = panel.seen.peek();
+  const whole = seen ? seen.bytes + (seen.program?.bytes ?? 0) : undefined;
   const name = { zh: "语义检索：EmbeddingGemma 2（本机）", en: "Search by meaning: EmbeddingGemma 2 (local)" };
-  const says = progress && total ? called(`${modelSize(progress.received)} / ${modelSize(total)}`)
+  const says = progress && whole ? called(`${modelSize(progress.received)} / ${modelSize(whole)}`)
     : info?.sha ? called(modelSize(info.bytes))
     : info?.storageBlocked ? { zh: "本机存储不可用", en: "Local storage unavailable" }
-    : info && !info.supported ? { zh: "这台设备没有可用的 llama.cpp，搜索只按文字查找。安装 llama.cpp 后，还能找到措辞不同、意思相近的内容。", en: "This device has no llama.cpp that Orbit can use, so search goes by words. Once llama.cpp is installed, it also finds passages that say the same in other words." }
-    : total ? offer(modelSize(total))
+    : info && !info.supported ? vectors?.choice && vectors.choice.model !== localId
+      ? { zh: `这台设备没有已安装的 llama.cpp，Orbit 也没有适用于这个系统的官方构建；语义检索当前使用 ${vectors.choice.name}。`, en: `This device has no llama.cpp and Orbit has no official build for this system; search by meaning uses ${vectors.choice.name}.` }
+      : { zh: "这台设备没有已安装的 llama.cpp，Orbit 也没有适用于这个系统的官方构建，搜索只按文字查找。", en: "This device has no llama.cpp and Orbit has no official build for this system, so search goes by words." }
+    : whole !== undefined ? offer(modelSize(whole), seen?.program)
     : offer("310 MB");
   const act: Press = {
     opens: localSearch, input: {},
-    name: progress ? { zh: "查看下载进度", en: "View download progress" } : { zh: "查看本地搜索模型", en: "Check the local search model" },
+    name: progress ? { zh: "查看下载进度", en: "View download progress" }
+      : seen?.program ? { zh: "查看并下载 llama.cpp 和本地模型", en: "Review and download llama.cpp and the local model" }
+      : { zh: "查看本地搜索模型", en: "Check the local search model" },
   };
   return {
     kind: "state", id: "model.local-search", tone: progress ? "busy" : info?.sha ? "good" : "off", name, says, act,
@@ -257,7 +262,7 @@ export const drawAccounts = (ownServers: (look: Look) => readonly Server[], pane
       const option = now.choice?.model === localId ? { ...now, choice: null } : now;
       return google || own || option.choice ? [searchAction(work, option)] : [];
     });
-    show([...lines, ...panel ? [localLine(panel)] : [], ...controls]);
+    show([...lines, ...panel ? [localLine(panel, search.get("vectors"))] : [], ...controls]);
   };
   for (const work of ["vectors", "ranking"] as const) stay.answer(status, { work }, value => {
     search.set(work, value);

@@ -118,6 +118,7 @@ const TEAM_ONLY_SHARED_COLLECTIONS = new Set([
   "message.co-senders",
   "message.messages",
   "message.reply-waits",
+  "metrics.pages",
 ]);
 
 function memoryLocal(): Local {
