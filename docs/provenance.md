@@ -194,7 +194,7 @@ Two adaptations from PR #23 are recorded below: `kept-selection.js` and `edit-re
 
 ## 9. Confirmation by the Project Owner
 
-On 2026-12-30 at 03:31 (UTC+8) the project owner confirmed this list. He was asked: "**仓库公开之前**，AlphainO 代码来源的清单需要你签字确认。" (Before the repository becomes public, the list of where AlphainO's code comes from needs your signed confirmation.) His answer: "确认" (Confirmed). This entry was made from the record of that conversation. Since then only the form of dates, local folder names and references to internal notes were changed or removed on this page; the list itself is unchanged.
+On 2026-12-30 at 03:31 (UTC+8) the project owner confirmed this list. He was asked: "**仓库公开之前**，AlphainO 代码来源的清单需要你签字确认。" (Before the repository becomes public, the list of where AlphainO's code comes from needs your signed confirmation.) His answer: "确认" (Confirmed). This entry was made from the record of that conversation. The list of adapted files in section 7 is unchanged from the copy the owner confirmed.
 
 It covers this list as it stood at that time, with the two adapted files of section 7. It does not cover two things:
 
