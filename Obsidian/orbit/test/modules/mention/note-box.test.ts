@@ -208,6 +208,7 @@ test("note ask box lays out passage, question field, answer place, model line an
   assert.match(root.children[0]!.textContent ?? "", /提问的原文|What was asked/, "passage sentence as today");
   assert.match(root.children[0]!.textContent ?? "", /Twelve boats lie here/, "passage names what is asked");
   assert.equal(root.children[1]?.classList.contains("orbit-writing-field"), true, "question field second");
+  assert.equal(root.querySelector<HTMLTextAreaElement>("textarea")?.placeholder, "Ask a question");
   assert.equal(root.children[2]?.classList.contains("orbit-segmented"), true, "answer place third");
   assert.equal(line3().classList.contains("orbit-action-row"), true, "line 3 holds the chooser and what is read along");
   assert.equal(el.querySelectorAll(".orbit-alert-bar").length, 0, "no coloured box at the foot");
@@ -336,6 +337,7 @@ test("without an account the sentence and its act replace all of line 3, once, a
   const connect = [...line3.querySelectorAll<HTMLButtonElement>("button")].find(one => one.textContent?.trim() === "Connect an account");
   assert.ok(connect, "its act stands in the same line");
   assert.equal(connect.dataset.tone, "quiet");
+  assert.doesNotMatch(root.textContent ?? "", /Write a question|Select text or put the cursor/, "only the account obstacle is shown");
   connect.click();
   assert.equal(setups, 1);
 });

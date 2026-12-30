@@ -167,6 +167,18 @@ test("thread views sit above one list, and changing views never mixes resolved o
   assert.deepEqual([h.write.here.length, h.write.here[0]?.focused], [1, 1], "R answers at once");
 });
 
+test("switching to Everywhere keeps the threads of this note in text order", { tags: ["comment.side-view", "comment.all-threads"] }, async t => {
+  const h = await side(t), a = await h.keyOf(A);
+  const first = await h.say(a, "Opening note");
+  await h.world.run(h.world.now + 60_000);
+  const second = await h.say(a, "Check the last paragraph");
+  await h.go(A);
+  const view = await h.open();
+  assert.deepEqual(view.rows(), [first, second]);
+  await view.press("Everywhere");
+  assert.deepEqual(view.rows(), [first, second]);
+});
+
 test("the command opens the sidebar with this note or with all of them, and an agent only offers it", { tags: ["comment.side-view", "comment.all-threads"] }, async t => {
   const h = await side(t), a = await h.keyOf(A), b = await h.keyOf(B), fee = await h.say(a, "Is 40 right?"), tide = await h.say(b, "Six or half past?");
   await h.go(A);
