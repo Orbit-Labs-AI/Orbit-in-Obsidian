@@ -24,8 +24,14 @@
   }
 
   .orbit-path[data-line] .orbit-path-step {
-    min-inline-size: 0;
     max-inline-size: none;
+  }
+
+  .orbit-path[data-line] .orbit-path-step:not([data-leads]) {
+    min-inline-size: 0;
+  }
+
+  .orbit-path[data-line]:not(:has([data-leads])) .orbit-path-step {
     padding-block: 0;
   }
 

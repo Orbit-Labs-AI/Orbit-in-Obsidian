@@ -269,7 +269,7 @@ export abstract class Writer extends Component {
       { ...options, get label() { return words.label; }, get hint() { return words.hint ?? ""; }, ...(frame ? { frame } : {}) },
       {
         triggers: this.shared.triggers,
-        sends: this.action === "send" || !!this.options.askAbout, asksAgents: this.options.asksAgents === true,
+        sends: this.action === "send" || !!this.options.askAbout, asksAgents: this.options.asksAgents ?? false,
         clock: this.clock,
         ...(this.shared.pasting ? { pasting: this.shared.pasting } : {}),
         onUpdate: (typed, update) => this.#mirror(typed, update),
@@ -614,12 +614,12 @@ export abstract class Writer extends Component {
     writing.meanwhile = [];
 
     if ("failed" in result) {
-      writing.failed = result.failed;
+      writing.failed = { action, message: result.failed };
       if (missed) this.changed(missed);
     } else if (this.changed(result.changed)) {
       if (!missed || missed.revision === result.changed.revision || this.changed(missed)) {
         if (retries < 3) return this.#beginSend(action, retries + 1);
-        writing.failed = say(FIELD_WORDS.changingRightNow, this.language);
+        writing.failed = { action, message: say(FIELD_WORDS.changingRightNow, this.language) };
       }
     } else if (missed && missed.revision !== result.changed.revision) {
       this.changed(missed);
@@ -628,7 +628,7 @@ export abstract class Writer extends Component {
     if (!writing.views.size && (writing.failed || writing.theirs)) {
       const kept = writing.mine && await writing.flush() === "kept";
       const message = kept ? FIELD_WORDS.keptAndReturns : FIELD_WORDS.keptOnlyHere;
-      const reason = writing.failed ?? say(FIELD_WORDS.changedMeanwhile, this.language);
+      const reason = writing.failed?.message ?? say(FIELD_WORDS.changedMeanwhile, this.language);
       this.notify(
         `${this.options.label}: ${joinColon(this.notDone, reason, this.language)} ${say(message, this.language)}`,
         10000,
@@ -835,10 +835,13 @@ export abstract class Writer extends Component {
         theirs: writing.theirs.text,
       });
     } else if (writing.failed) {
+      const failure = writing.failed;
       show({
         tone: "error",
-        message: joinColon(this.notDone, writing.failed, lang),
-        actions: [{ label: say(FIELD_WORDS.tryAgain, lang), onClick: () => { void this.send(); } }],
+        message: joinColon(this.notDone, failure.message, lang),
+        actions: [{ label: say(FIELD_WORDS.tryAgain, lang), onClick: () => {
+          if (writing.failed === failure) void this.send(failure.action);
+        } }],
       });
     } else if (writing.unheard.length) {
       show({

@@ -151,14 +151,14 @@ export type Sent =
 export interface FurtherAction {
   readonly id: string;
   readonly label: string;
-  readonly icon: string;
+  readonly icon?: string;
 }
 
 export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
   readonly shape?: FieldShape;
   readonly enter?: "line" | "send";
   readonly draft: DraftKey;
-  readonly asksAgents?: boolean;
+  readonly asksAgents?: boolean | "message";
   readonly askAbout?: Key;
   readonly base?: DraftBase;
   readonly send: (text: string, sending: Sending) => Promise<Sent>;
@@ -257,7 +257,7 @@ export interface TriggerAsking<T = unknown> {
   readonly note: string;
   readonly where: TriggerWhere;
   readonly sends: boolean;
-  readonly asksAgents?: boolean;
+  readonly asksAgents?: ComposerOptions["asksAgents"];
   readonly inside: readonly T[];
   readonly signal: AbortSignal;
 }

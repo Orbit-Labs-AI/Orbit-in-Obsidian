@@ -211,6 +211,10 @@ test("setDraft creates, updates, clears days to null, survives restart, empties,
 
   const key = draftRecordKey("p-mac");
   assert.equal(key, JSON.stringify(draftOf("p-mac")));
+  const agent = { to: "agent", person: "Ada", agent: "alphaino" } as const;
+  const addressed = draftRecordKey("p-mac", [agent]);
+  assert.notEqual(addressed, key, "an addressed question must not pick up the general message draft");
+  assert.notEqual(addressed, draftRecordKey("p-mac", [{ ...agent, person: "Lee" }]));
 
   await macRun.me(setDraft, {
     draft: key,

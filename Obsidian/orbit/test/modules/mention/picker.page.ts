@@ -1,4 +1,8 @@
 import { choiceOf, TRIGGER, type Ask, type Offer } from "../../../src/contracts/mention.ts";
+import type { Gesture } from "../../../src/kernel/index.ts";
+import { askPerson } from "../../../src/modules/mention/question.ts";
+import type { Screens } from "../../../src/ui/host.ts";
+import { presses } from "../../../src/ui/shell/press.ts";
 import { listOf, type AgentRow } from "../../../src/modules/mention/list.ts";
 import { Names } from "../../../src/modules/mention/names.ts";
 import { Offers } from "../../../src/modules/mention/offers.ts";
@@ -50,6 +54,23 @@ export function people() {
   ];
   const value = state("");
   mount(host, place("people"), () => h(Picker, { label: asWritten("People"), kind: "people", inline: true, options, value }));
+}
+
+export function review() {
+  const field = document.body.appendChild(document.createElement("textarea"));
+  field.value = "Please check the figures.";
+  const ui = { here: host.home, pressed: presses(() => ({} as Gesture)) } as Screens;
+  field.onkeydown = event => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    document.body.dataset.approved = "no";
+    const remote = { key: "key", device: "desk", on: "Studio", payer: "Alice", name: "AlphainO", mine: false };
+    void askPerson(ui, {
+      publish: "message", requestId: "question", content: field.value, asks: [],
+      terms: [{ agent: "alphaino", person: "Alice", remote, device: "desk", pays: "Alice", stays: "workspace", starts: "after-his-yes", change: "reply", tools: [] }],
+    }, new AbortController().signal, () => asWritten("Alice’s AlphainO")).then(press => { if (press) document.body.dataset.approved = "yes"; });
+  };
+  field.focus();
 }
 
 export function composers() {

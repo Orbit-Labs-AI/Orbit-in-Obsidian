@@ -83,8 +83,7 @@
     margin-inline-start: 8px;
   }
 
-  .orbit-list-belongs,
-  .orbit-list-cell {
+  .orbit-list-belongs {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

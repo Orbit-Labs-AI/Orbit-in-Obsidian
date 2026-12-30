@@ -21,6 +21,19 @@ test("an address is taken as people write it, and only this computer and a priva
   ] as const) strictEqual(at(typed), wanted, typed);
 });
 
+test("omitting a server name preserves it; clearing it uses the same unique address-based name as creation", { tags: ["model.own-server"] }, async t => {
+  const it = await openOwn(t), address = "localhost:1234";
+  const { out: { server } } = await it.press(createServer, { address: it.server.origin, name: "Workshop" });
+  await it.press(updateServer, { server, address });
+  const current = () => it.here.orbit.me.get(servers, server)!;
+  strictEqual(current().address, "http://localhost:1234/v1");
+  strictEqual(current().name, "Workshop");
+  await it.press(createServer, { address });
+  await it.press(updateServer, { server, name: "  " });
+  strictEqual(current().name, "LM Studio 2");
+  strictEqual(it.web.requests.length, 0);
+});
+
 test("what a model is for is read from its name, and one that its server passes on to a cloud is known as such", { tags: ["model.own-server"] }, () => {
   deepStrictEqual(["nomic-embed-text", "BAAI/bge-m3", "intfloat/multilingual-e5-small", "text-embedding-3-small"].map(workOf), ["vectors", "vectors", "vectors", "vectors"]);
   deepStrictEqual(["BAAI/bge-reranker-v2-m3", "qwen3-reranker-0.6b", "jev-latest", "typesafe/jev-1.16.0"].map(workOf), ["ranking", "ranking", "ranking", "ranking"]);

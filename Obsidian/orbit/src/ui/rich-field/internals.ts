@@ -49,7 +49,7 @@ export {
 import { Language } from "@codemirror/language";
 import type { ChangeSet, Extension } from "@codemirror/state";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
-import type { Shape } from "./types.ts";
+import type { Asking, Shape } from "./types.ts";
 import { standalone, type FieldLocale, FIELD_WORDS, say, type FieldWords } from "./words.ts";
 
 export interface Owner {
@@ -59,7 +59,7 @@ export interface Owner {
   readonly orbitField: true;
   readonly shape: Shape;
   readonly sends: boolean;
-  readonly asksAgents?: boolean;
+  readonly asksAgents?: Asking["asksAgents"];
   readonly signal?: AbortSignal;
   editor: Editor | undefined;
   editMode: ObsidianEditor | undefined;

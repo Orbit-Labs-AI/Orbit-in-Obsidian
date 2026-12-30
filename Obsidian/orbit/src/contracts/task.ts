@@ -332,6 +332,14 @@ export const openFromSelection = operation({
   },
 });
 
+const noteHere = shape({ path: maybe(text(1_100)), line: maybe(whole(1, 10_000_000)) });
+const reviewLine = { en: "Review changes to a task line", zh: "核对任务行的修改" };
+const makeNoteDialog = dialog({
+  id: "task.make-note-dialog", feature: makeNoteTask.feature, name: makeNoteTask.name, icon: "file-check", size: "small", main: makeNoteTask, input: noteHere,
+});
+const reviewLineDialog = dialog({
+  id: "task.review-line-dialog", feature: takeLine.feature, name: reviewLine, icon: "list-checks", size: "small", main: takeLine, input: noteHere,
+});
 export const taskPassagesDialog = dialog({
   id: "task.passages-dialog",
   feature: "task.open-source",
@@ -373,10 +381,10 @@ export const taskFromMention = mentionCreation.create;
 export const splitTask = operation({
   ...authority("split"), feature: "task.split", does: "write",
   name: { zh: "拆成子任务", en: "Split into subtasks" },
-  what: { zh: "一次建好多个子任务。优先级、权限和唯一的负责人不写就同父任务。", en: "Makes several subtasks in one step. Priority, permission and a single assignee are those of the parent unless you say otherwise." },
+  what: { zh: "一次建好多个子任务。只能移出说明中未勾选的清单行。优先级、权限和唯一的负责人不写就同父任务。", en: "Makes several subtasks in one step. Only unchecked checklist lines can be moved from the description. Priority, permission and a single assignee are those of the parent unless you say otherwise." },
   input: shape({
     task: key("task", { zh: "拆哪一个", en: "Which one" }),
-    into: list(shape({ ...draft, step: maybe(text(limits.passage, { zh: "由清单里的这一步而来；说明中的这一行随之去掉", en: "The step of the checklist that it is made from; its line leaves the description" })) }), limits.members, { zh: "子任务", en: "The subtasks" }),
+    into: list(shape({ ...draft, step: maybe(text(limits.passage, { zh: "要转成子任务的未勾选清单行；这一行会从任务说明中移出", en: "The unchecked checklist line to move from the description into a subtask" })) }), limits.members, { zh: "子任务", en: "The subtasks" }),
   }),
   output: written,
   writes: [writes(tasks, { create: true }), writes(tasks, { fields: ["description"] })],
@@ -1031,6 +1039,9 @@ export const taskModule = contract({
     command(openFromSelection, { needs: "note", icon: "square-check-big" }),
     way("menu", openFromSelection, { id: "task.from-selection-menu", at: "editor", group: "change", icon: "square-check-big", needs: "note" }),
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
+    command(makeNoteTask, { needs: "note", icon: makeNoteDialog.icon }),
+    makeNoteDialog,
+    way("menu", makeNoteTask, { id: "task.make-note-menu", at: "editor", group: "change", icon: makeNoteDialog.icon, needs: "note" }),
     give(noteMarks, { id: "task.marks", feature: "task.open-source", data: {} }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
     createTaskAct,
@@ -1041,6 +1052,9 @@ export const taskModule = contract({
     give(progressPoint, { id: "task.progress", feature: "inbox.progress", data: {} }),
     give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }),
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
+    command(takeLine, { id: "task.review-line", input: {}, name: reviewLine, needs: "note", icon: reviewLineDialog.icon }),
+    reviewLineDialog,
+    way("menu", takeLine, { id: "task.review-line-menu", name: reviewLine, at: "editor", group: "change", icon: reviewLineDialog.icon, needs: "note" }),
     give(itemRules, { id: "task.talk", feature: "comment.in-item", data: { kind: "task" } }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],
