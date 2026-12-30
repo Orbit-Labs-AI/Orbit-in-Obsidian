@@ -10,7 +10,7 @@ Type words from the task title, tags, or project. Only tasks matching every word
 
 ## Use the table
 
-Use **Table** when you want single-height rows to compare tasks side by side. Open the board with **Open the board** from the command palette and choose **Table**. On a narrow screen, **Table** becomes **List** automatically (under 37 em, about 592 px at a text size of 16 px), and **Columns** shows one column at a time with the others as tabs above it.
+Use **Table** when you want single-height rows to compare tasks side by side. Open the board with **Open the board** from the command palette and choose **Table**. On a narrow screen, **Table** becomes **List** automatically (under 37 em, about 592 px at a text size of 16 px), and **Columns** shows one column at a time with the others as tabs above it. In the table, long names end in an ellipsis. With a pointer, use the margin beside a task to select it or fold its subtasks.
 
 Open **Display** to choose what appears under **Fields** and other display switches. Press **Add field** to show a hidden common field, or use **Move up**, **Move down**, and **Hide** beside an active field. The order you pick applies across **Table**, **List**, and **Columns**. **Subtask levels** and **Compact rows** are switches in the upper part of **Display**, not under **Advanced settings**. The **Advanced settings** fold under **Fields** holds less-common field toggles (plus **Swimlane** in **Columns** where offered). **Reset display** clears your overrides for the open view. When a project is open, its name already appears in the title, so **Table** leaves out **Project** by default. You can add it back under **Fields**.
 
