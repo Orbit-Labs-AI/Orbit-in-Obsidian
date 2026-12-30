@@ -394,7 +394,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       localAgents: () => reads.here().agents,
       owner: key => rules.owner(now(), me, first, key, adminOf()),
       byline: wrote => {
-        const line = rules.byline(now(), me, first, wrote, claimOf, language(), host.former);
+        const line = rules.byline(now(), me, first, wrote, claimOf, language(), host.former, claims, adminOf(), isCurrent(), team, isPrivate(wrote));
         const shown = team ? inTeam(line, wrote, me, roster.of, claiming) : line;
         if (shown !== line || !wrote.old || !wrote.by || shown.sure !== "as-written" || context.workspace.kind !== "team") return shown;
         if (typeof wrote.old !== "object" || !("from" in wrote.old) || typeof wrote.old.from !== "string" || !/^team(?:$|[:/])/.test(wrote.old.from)) return shown;
@@ -404,7 +404,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         return label && label !== login ? { ...shown, name: label + " (@" + login + ")" } : shown;
       },
       who: (id, written) => rules.who(now(), me, id, written, isPrivate(written), adminOf()),
-      author: wrote => rules.author(now(), me, wrote, isPrivate(wrote), adminOf()),
+      author: wrote => rules.author(now(), me, wrote, isPrivate(wrote), adminOf(), claims, isCurrent(), team),
       mine: () => {
         const ids = rules.mine(now(), me);
         if (!team || over()) return ids;
@@ -420,6 +420,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       wasVouched: (key, device, person) => rules.wasVouched(now(), me, key, device, person),
       isCurrent,
       unconfirmed: () => proof.unconfirmed(),
+      proof: wrote => rules.proof(now(), me, claims, wrote, isPrivate(wrote), adminOf(), isCurrent(), team),
     };
     const judge: ActProver = (key: string, act: Act) => rules.proves(now(), me, claims, key, act.device, act.by.person, act.act, adminOf(), isCurrent());
     const proofChanged = proof.share(judge, context.signal);
@@ -560,12 +561,35 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           };
         }),
         updateKnown: {
-          look: read,
-          do(tx) {
+          async look(input, eye) {
+            await read(input, eye);
+            if (!team || !host.key || over()) return undefined;
+            const own = listOf(eye).get(me.key);
+            if (own?.broughtChecked) return undefined;
+            if (own?.card?.brought?.length) return { done: true as const };
+            if (chain) {
+              const admin = chain.administrator();
+              if (!admin) return undefined;
+              if (!isAdmin()) return { done: true as const };
+            } else if ([...eye.all(devices)].some(d => d.key !== me.key)) {
+              return { done: true as const };
+            }
+            const sums = await proof.ownUnsignedGroups();
+            return { done: true as const, sums };
+          },
+          do(tx, _, founding?: { readonly done: true; readonly sums?: readonly string[] }) {
             const found = foundIn(tx), list = open(tx, found);
             claims = found;
             claimsFingerprint = JSON.stringify([...found.values()].map(one => one.signatures));
-            if (list) keep(tx, list, found);
+            if (!list) return;
+            if (founding?.done) {
+              const own = list.get(me.key)!;
+              const nextCard = own.card && founding.sums?.length && !own.card.brought?.length
+                ? { ...own.card, brought: founding.sums }
+                : own.card;
+              list.set(me.key, { ...own, broughtChecked: true, card: nextCard });
+            }
+            keep(tx, list, found);
           },
         },
         ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team, claimOf, member: roster.of }), verifiedRole),

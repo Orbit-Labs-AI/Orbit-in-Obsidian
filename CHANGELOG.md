@@ -44,9 +44,11 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- **Device proof for team records and publishing destinations**: In a team workspace, shared log files now verify each sealed group's Ed25519 signature once and carry the verified signing key on record stamps; unproven records remain readable without losing a word, never count as a colleague's own or grant author rights, and carry a quiet **Unproven** mark. Pre-team solo records bound at founding stay proven for the founder, and project publishing bindings (folders, files, repositories, branches, and target folders) plus publishing destinations now require a verified signature from a confirmed maintainer's device.
 - **Joining a team from the guide**: Saying your name in the guide's name step now joins the team under that name and ticks the step only once you have joined, and the join form on **Identity and devices** starts with the name you already gave with its label directly above the field.
 
 - **First comment on a new note in a Git team**: When Git has not yet scanned a new note's path, Orbit now asks Git for its live ignore answer for up to two seconds before refusing; comments and file keys wait for that answer, nothing is written as shared while waiting, an ignored or private path never takes a shared key, and a missing answer still refuses with a prompt to try again.
+
 
 - **Team workspace setup with a large log**: When a personal vault holds a log file over 8 MB, setting up a team workspace now says the Git history could not be checked instead of saying the repository already is a team workspace.
 - **Archive folder with spacing**: An archive folder setting with surrounding spaces, backslashes or trailing slashes is read the same way by protection and automatic edits as by archiving.

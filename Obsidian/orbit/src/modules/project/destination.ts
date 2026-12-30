@@ -1,9 +1,10 @@
+import { identityReads } from "../../contracts/identity.ts";
 import { maintainers } from "../../contracts/maintainers.ts";
 import { getDestination, projects, repository, type Destination, type Project, type connectProject } from "../../contracts/project.ts";
 import { Refusal, type Context, type Look, type Of, type Tx } from "../../kernel/index.ts";
-import { authorOf } from "../../shared/author.ts";
 import { cleaned } from "../../shared/home.ts";
 import { watchPoint } from "../../shared/points.ts";
+import { recordProof } from "../../shared/record-proof.ts";
 import type { bindings } from "./folders.ts";
 
 type Edits = Readonly<Record<string, string | null>>;
@@ -44,7 +45,7 @@ export function removedDestinations(row: Project, patch: NonNullable<Of<typeof c
 const refuse = (code: string) => new Refusal(code, getDestination.refuses![code]!);
 
 export function destinations(context: Context, folders: ReturnType<typeof bindings>) {
-  const team = context.workspace.kind === "team", roster = team ? watchPoint(context, maintainers) : null;
+  const team = context.workspace.kind === "team", roster = team ? watchPoint(context, maintainers) : null, identity = team ? watchPoint(context, identityReads) : null;
   return ({ path, repository: requested }: Of<typeof getDestination.input>, eye: Look): Destination => {
     const here = cleaned(path), why = folders.forbidden(here, eye);
     if (why) throw refuse(why);
@@ -73,8 +74,9 @@ export function destinations(context: Context, folders: ReturnType<typeof bindin
       const confirmed = (field: "repositories" | "folders" | "branches" | "targets" | "files", member: string, optional = false) => {
         const stamp = eye.wrote(projects, row.key, field, member);
         if (!stamp) return optional;
-        const by = authorOf(stamp);
-        return !!by && roster?.now?.maintains(by.person) === true;
+        const checked = recordProof(stamp, { workspace: "team", identity: identity?.now });
+        return checked.state === "proven" && checked.signer !== null && checked.person !== null
+          && roster?.now?.maintains(checked.person) === true;
       };
       if (!claims.length || !claims.every(id => confirmed(claim, id))
         || !confirmed("repositories", key) || !confirmed("branches", key, branch === null) || !confirmed("targets", key, target === null)) {
