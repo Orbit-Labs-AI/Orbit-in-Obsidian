@@ -193,7 +193,7 @@ flowchart LR
 
 ## 平台
 
-Orbit 在 macOS 上开发，真实 Obsidian 里的整轮检查也在这里运行。在 Windows 上，安装程序和一部分 Obsidian 检查在 GitHub 的托管电脑上运行过，只有一项没有通过，还没有人动手试过这个版本。在 Linux 上，构建和自动测试运行过，还没有在 Obsidian 里运行过。iPhone 和 iPad 的布局只在电脑上用 Obsidian 自带的手机和平板模式检查过。Android 的开发已经暂停。
+Orbit 在 macOS 上开发，真实 Obsidian 里的整轮检查也在这里运行。在 Windows 上，安装程序和一部分 Obsidian 检查在 GitHub 的托管电脑上运行过，只有一项没有通过，还没有人动手试过这个版本。在 Linux 上，自动测试最近一次运行的是稍早的状态，还没有人在那里的 Obsidian 里试用过这个版本。iPhone 和 iPad 的布局只在电脑上用 Obsidian 自带的手机和平板模式检查过。Android 的开发已经暂停。
 
 详细情况见[平台支持状态](SUPPORT.zh-CN.md#平台支持状态)，各平台的功能差异见[各平台支持情况](docs/reference/platforms.zh-CN.md)。
 

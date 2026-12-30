@@ -193,7 +193,7 @@ flowchart LR
 
 ## Platforms
 
-Orbit is developed on macOS, and the full round of checks in the real Obsidian runs there. On Windows, the installer and part of the checks in Obsidian have run on GitHub's hosted machines, all but one of them with success, and nobody has tried this version by hand. On Linux, the build and the automated tests have run, but not Obsidian itself. The layouts for iPhone and iPad have been checked in Obsidian's own phone and tablet mode on a computer only. Work on Android is paused.
+Orbit is developed on macOS, and the full round of checks in the real Obsidian runs there. On Windows, the installer and part of the checks in Obsidian have run on GitHub's hosted machines, all but one of them with success, and nobody has tried this version by hand. On Linux, the automated tests last ran on a slightly earlier state, and nobody has tried this version in Obsidian there yet. The layouts for iPhone and iPad have been checked in Obsidian's own phone and tablet mode on a computer only. Work on Android is paused.
 
 [Platform status](SUPPORT.md#platform-status) has the details, and [What works where](docs/reference/platforms.md) lists the features that differ.
 
