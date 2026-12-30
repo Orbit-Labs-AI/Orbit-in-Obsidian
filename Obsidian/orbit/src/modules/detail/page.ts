@@ -170,13 +170,18 @@ export class Page {
     this.wholes = Object.fromEntries(Object.keys(this.rows).map(name => [name, state<Whole | null>(null)]));
     this.says = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<Name | null>(null)]));
     this.counts = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<string | number | null>(null)]));
-    for (const { name, code } of this.parts) code?.says?.(key, this.stay, (words, count) => {
+    for (const { name, code } of this.parts) if (code?.says) this.stay.leaving(code.says(key, this.stay, (words, count) => {
       this.says[name]!.value = words;
       this.counts[name]!.value = words === null ? null : (count ?? null);
-    });
-    code.watch(key, this.stay, now => { this.#show(now); });
+    }));
+    this.stay.leaving(code.watch(key, this.stay, now => { this.#show(now); }));
     if (code.report) this.stay.leaving(this.stay.rights(() => this.#report()));
-    for (const { name, code } of this.parts) code?.rows?.(key, this.stay, (rows, whole) => { this.rows[name]!.value = rows; this.wholes[name]!.value = whole ?? null; this.#follow(); this.#wake(); });
+    for (const { name, code } of this.parts) if (code?.rows) this.stay.leaving(code.rows(key, this.stay, (rows, whole) => {
+      this.rows[name]!.value = rows;
+      this.wholes[name]!.value = whole ?? null;
+      this.#follow();
+      this.#wake();
+    }));
   }
 
   async ready(): Promise<void> {

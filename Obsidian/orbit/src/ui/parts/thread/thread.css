@@ -22,13 +22,13 @@
     box-shadow: 0 -4px 0 var(--orbit-ground);
   }
 
-  .orbit-dialog[data-short][data-keeps-head] .orbit-thread-head {
+  .orbit-dialog[data-short] .orbit-thread-head {
     position: static;
     box-shadow: none;
   }
 
-  .orbit-dialog[data-short][data-keeps-head] .orbit-thread-foot {
-    z-index: 4;
+  .orbit-dialog[data-short] .orbit-thread-foot:has(> .orbit-thread-composer + .orbit-thread-foot-extra) {
+    display: contents;
   }
 
   .orbit-thread-head-tools {
@@ -402,15 +402,19 @@
   }
 
   .orbit-thread-foot {
-    position: sticky;
     --orbit-thread-inset: 0px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .orbit-thread-foot,
+  .orbit-dialog[data-short] .orbit-thread-composer:has(+ .orbit-thread-foot-extra) {
+    position: sticky;
     inset-block-end: calc(-1 * var(--orbit-thread-inset));
     margin-block-end: calc(-1 * var(--orbit-thread-inset));
     padding-block: 8px var(--orbit-thread-inset);
     z-index: 1;
     background: var(--orbit-ground);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .orbit-thread-composer {
