@@ -31,7 +31,7 @@ export const plates = {
   "vault-care": above(beside(pane("trash", 570, 500), pane("transfer", 570, 470)), beside(pane("maintenance", 570, 500), pane("diagnostics", 570, 470))),
   "models-tools": beside(pane("accounts", 570, 980), above(pane("programs", 570, 360), pane("logs", 570, 600))),
   layout: beside(pane("split", 360, 660), above(pane("saved", 780, 380), pane("looks", 780, 340))),
-  "first-steps": beside(pane("guide", 570, 600), pane("progress", 570, 600)),
+  "first-steps": beside(pane("guide", 460, 600), pane("progress", 680, 600)),
   "first-window": beside(pane("computer", 750, 640), pane("phone", 390, 640)),
 } as const satisfies Readonly<Record<string, Part>>;
 export type Plate = keyof typeof plates;
