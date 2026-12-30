@@ -2,7 +2,9 @@ import type { DeletedPlace, Prerequisite, Related, Remainder as Place, Task, Tas
 import type { ProjectKey as Project } from "../contracts/project.ts";
 import type { Day as CalendarDay } from "./day.ts";
 import { workingDayStepper } from "./days/index.ts";
+import type { Who } from "./held.ts";
 import { fileOfPlace } from "./passage/rules.ts";
+import { creditedPerson, proofWho, type CreditContext } from "./record-credit.ts";
 import { rankKey } from "./rank.ts";
 import { readGraph, type GraphRead, type GraphTask, type MissingYears, type WorkingDay } from "./graph/read.ts";
 
@@ -34,6 +36,15 @@ function add<K>(map: Map<K, Key[]>, at: K, key: Key) {
   const list = map.get(at);
   if (list) list.push(key);
   else map.set(at, [key]);
+}
+
+/** Display only: the founder's own pre-team fields say "me" on every device. */
+export function taskPeopleForDisplay(me: string, device: string, credit: CreditContext): Who {
+  const read = proofWho(credit.workspace, me, device, credit.identity, { old: true, private: credit.private });
+  if (credit.workspace === "solo" || credit.private) return read;
+  return (id, wrote, role) => id === "me" && wrote.by?.person === id && !wrote.old && wrote.act !== undefined
+    ? creditedPerson({ ...wrote, act: wrote.act }, credit)
+    : read(id, wrote, role);
 }
 
 export const closed = (row: Pick<Row, "status">) => row.status === "done" || row.status === "canceled";

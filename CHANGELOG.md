@@ -28,8 +28,11 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- Statistics now credit writing to the confirmed author and leave it out of member totals while the author is unknown.
+- Tasks created before a team was formed now show the founder’s roles on other devices and count under the founder on the board.
 - You can now ask a colleague’s agent from a shared paragraph or private chat and open its reply there; only the question you confirm goes into the comment or message.
 - In narrow panes, the daily statistics list once again shows words written instead of the number of reviews.
+- The trend chart in Statistics now shows how many days the daily average covers, including recorded zeros but not days without data.
 - You can now choose **Edit original…** on a standalone live embed and save changes to the source block without leaving the note.
 - Closing an item now stops its live updates and releases the dialog. Reopening the same task no longer keeps a copy of every previous dialog in memory.
 - Orbit now recognizes links after an HTML code block even when a preceding character such as “İ” expands in lowercase.
@@ -41,6 +44,8 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In portrait view, the dependency graph gives each task the width below its step heading. In task and project dialogs, the state sign also lets you finish or reopen a task, and overdue days read as in the list.
 - Trash has one “Back to the tasks” button in the header. The footer still shows the deleted task count and lets you load older tasks.
 - On phones, badge icons in Reading view no longer make the line taller.
+- Comment threads now keep names, times and counts on one line. The sidebar keeps the same order within a note in both views, and **Jump to latest** stays out of the way when the last reply is visible.
+- The question box now shows how to connect a model account before prompting you to select a passage or write a question.
 - On phones, opening the keyboard to reply no longer hides the last comment behind a long dialog title. Swipe to read earlier comments or reach **Resolve** and **More**.
 - Before the installer asks whether to install into a team's vault, it now names the vault.
 - Typing now saves only the draft you are editing, even when you have many drafts. Replacing one draft with another saves both changes together.
@@ -94,6 +99,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 - In a team workspace, you can again create a note from a member’s card with a link to their board and up to 50 open shared tasks.
 - In a team workspace you can ask people to reply before or after sending a message and invite co-senders who appear only after they confirm.
 - Opening the list of notes awaiting review no longer freezes Obsidian.
+- In a team workspace, you can now follow or mute individual notes, tasks, projects and decisions on this device without missing direct requests.
 
 ## [0.1.0-dev.24] — 2026-12-30
 

@@ -61,8 +61,12 @@ export class Catalogue {
     return typeof note === "string" ? note : note?.[language];
   }
 
+  #internal(operation: AnyOperation): boolean {
+    return operation.catalogue === "internal" || (operation.does === "write" && !!operation.silent) || this.#sends.has(operation.id);
+  }
+
   isCallable(operation: AnyOperation): boolean {
-    if (operation.agent === "never" || ("silent" in operation && operation.silent) || this.#sends.has(operation.id)) return false;
+    if (operation.agent === "never" || this.#internal(operation)) return false;
     if (operation.does === "read" && !isSideEffectFreeRead(operation)) return false;
     return whenMatches(operation.when, this.#context.workspace.kind, this.deviceKind, this.#context.role());
   }
@@ -87,7 +91,7 @@ export class Catalogue {
     for (const mod of this.activeModules()) {
       for (const op of Object.values(mod.operations ?? {})) {
         if (op.id.toLowerCase() !== normalized) continue;
-        if (("silent" in op && op.silent) || this.#sends.has(op.id)) continue;
+        if (this.#internal(op)) continue;
         if (!whenMatches(op.when, this.#context.workspace.kind, this.deviceKind, this.#context.role())) continue;
         if (op.agent === "never") return { operation: op, hidden: "person-only" };
         if (op.does === "read" && !isSideEffectFreeRead(op)) return { operation: op, hidden: "not-readable" };
