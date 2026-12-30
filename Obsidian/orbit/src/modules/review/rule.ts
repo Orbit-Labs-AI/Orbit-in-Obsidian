@@ -97,9 +97,10 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
   if (change.is !== "change") return notAllowed;
   const batchIds = new Set((change.batch ?? []).filter(item => item.in === reviews.id).map(item => item.id));
   const group = change.peers
-    ? change.peers.filter(item => batchIds.size
-      ? batchIds.has(item.key as string) || (item.before as Review).review === before.review
-      : (item.before as Review).review === before.review || (before.file !== null && (item.before as Review).file === before.file))
+    ? change.peers.filter(item => {
+      const row = item.before as Review;
+      return row.review === before.review || (before.file !== null && row.file === before.file) || batchIds.has(item.key as string);
+    })
     : [];
   const rows = group.length ? group.map(item => item.before as Review) : [before];
   const look: Pick<Look, "wrote"> = {
@@ -181,7 +182,12 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
     return touched > 0 ? yes : notAllowed;
   }
 
-  const isUpdater = by.solo || by.maintains || asker === by.person;
+  const ownRow = !by.solo && rows.length > 1 && rows.some(row => {
+    const ownHeld = heldOf([row], look, who, false);
+    return askerOf({ requests: ownHeld.requests, decisions: ownHeld.decisions })?.by === by.person
+      && ownHeld.requests.some(step => step.round === evaluation.round && step.kind !== "give-back" && step.by === by.person);
+  });
+  const isUpdater = by.solo || by.maintains || asker === by.person || ownRow;
   const rowKeys = new Set<string>(rows.map(row => row.review));
   const batchRequests = change.batch
     ? change.batch.flatMap(item => item.in !== reviews.id || !rowKeys.has(item.id) ? [] : Object.entries(item.set)
@@ -225,7 +231,8 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       const entry = evaluation.people.find(one => one.person === person);
       if (entry?.decision !== null && entry?.decision !== undefined) return answeredRefusal;
     }
-    if (!by.solo && asker !== null && added.includes(asker)) return selfReview;
+    const nextAsker = opensOwnRound ? by.person : asker;
+    if (!by.solo && nextAsker !== null && added.includes(nextAsker)) return selfReview;
 
     if (by.restores && added.length === 1 && added[0] === by.person && !removed.length) {
       const left = wrote("asked", by.person);

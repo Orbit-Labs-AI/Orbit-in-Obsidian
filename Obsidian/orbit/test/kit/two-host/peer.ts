@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { git, noreply } from "../../../../orbit-collab-core/e2e/env.mjs";
-import { createAdapter } from "./app.ts";
+import { createAdapter, installOrbitSwitch, type AdapterContext, type PeerAdapter } from "./app.ts";
 import { PULL_BUDGET_MS, withinBudget } from "./budget.ts";
 import { journeys } from "./journeys.ts";
 import { machineTag } from "./machine.ts";
@@ -70,6 +70,7 @@ async function cloneVault(folder: string, home: string, remote: string, vault: s
     ["user.name", order.login],
     ["user.email", noreply(order.login)],
     ["commit.gpgsign", "false"],
+    ["core.autocrlf", "false"],
     ["core.hooksPath", ".git/hooks"],
   ] as const) {
     await git(vault, ["config", key, value], home);
@@ -117,8 +118,10 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
     }
   }
   const tree = await cloneVault(folder, home, cloneRemote, vault, useSsh);
-  const adapter = createAdapter(order.adapter, {
+  const baseContext: AdapterContext = {
     login: order.login,
+    ...(order.otherLogin ? { otherLogin: order.otherLogin } : {}),
+    autoTrust: order.adapter === "orbit",
     home,
     vault,
     userdata,
@@ -129,7 +132,9 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
     useSsh,
     ...(useSsh ? { sshCommand: ssh } : {}),
     ...(localRemote ? { localRemote } : {}),
-  });
+  };
+  let adapter: PeerAdapter = createAdapter(order.adapter, baseContext);
+  const adaptersUsed: ("dev23" | "orbit")[] = [order.adapter];
 
   const looks: Record<string, Look> = {};
   const shots: string[] = [];
@@ -249,6 +254,25 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       case "createDecision":
         await adapter.createDecision(step.question, step.options);
         return;
+      case "finishTask":
+        await adapter.finishTask(step.title);
+        return;
+      case "voteDecision":
+        await adapter.voteDecision(step.question, step.option);
+        return;
+      case "answerReview":
+        await adapter.answerReview(step.path, step.verdict);
+        return;
+      case "upgrade": {
+        const left = await adapter.quit();
+        allGone = allGone && left.gone;
+        allPortsClosed = allPortsClosed && left.portClosed;
+        if (step.adapter === "orbit") await installOrbitSwitch(vault);
+        adapter = createAdapter(step.adapter, { ...baseContext, founding: step.founding === true });
+        adaptersUsed.push(step.adapter);
+        await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
+        return;
+      }
       case "commentText":
         await adapter.postComment(step.note, step.anchor, step.text);
         return;
@@ -259,6 +283,12 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       case "lookVault":
         looks[step.moment] = await adapter.lookVault(step.readPaths);
         return;
+      case "rights": {
+        if (adapter.name !== "orbit") return;
+        const evidence = await adapter.rights(step.check);
+        checks.rights = { ...checks.rights, ...evidence };
+        return;
+      }
     }
   };
 
@@ -274,6 +304,15 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
       await adapter.syncOnce();
       say(entry.journey, "started");
+    }
+    await adapter.trustPeer();
+    await adapter.syncOnce();
+    if (order.seed) {
+      say(entry.journey, "trusted");
+      await hear(entry.journey, "trusted");
+    } else {
+      await hear(entry.journey, "trusted");
+      say(entry.journey, "trusted");
     }
     const steps = spec.buildSteps ? spec.buildSteps(entry, order.adapter)[order.side] : spec.steps[order.side];
     for (const step of steps) {
@@ -291,7 +330,8 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       ...(personId ? { personId } : {}),
       machine: machineTag(order.run),
       ownApp: await adapter.ownsApp(),
-      adapter: order.adapter,
+      adapter: adapter.name,
+      adapters: adaptersUsed,
       ...(entry.orderSeed ? { orderSeed: entry.orderSeed } : {}),
       looks,
       ...(Object.keys(checks).length ? { checks } : {}),

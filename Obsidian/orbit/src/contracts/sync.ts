@@ -9,7 +9,7 @@ import {
 } from "./conflict.ts";
 import { docmodelModule } from "./docmodel.ts";
 import { registeredFiles } from "./document.ts";
-import { guardReasons, type Guard } from "./guard.ts";
+import { guardReasons, type Guard, type IncomingHoldInfo } from "./guard.ts";
 import { obsidianSync } from "./obsidian-sync.ts";
 import { surroundings } from "./services.ts";
 
@@ -84,15 +84,23 @@ export const heldActions = {
 } as const satisfies Record<string, Name>;
 export type HeldAction = keyof typeof heldActions;
 
+export interface IncomingComparison {
+  readonly path: string;
+  readonly version: string;
+  readonly local: string | null;
+  readonly incoming: string | null;
+  readonly base: string | null;
+  readonly binary: boolean;
+  readonly info: IncomingHoldInfo;
+}
 export interface Transport {
   readonly state: CarrierState;
-  /** Told after the state, or what is held, has changed. */
   watch(told: () => void): () => void;
   held(): Iterable<readonly [path: string, why: HeldWhy]>;
-  /** What a person can choose for a held file. The version names both contents, so that a choice never reaches others. */
   choices(path: string): { readonly version: string; readonly actions: readonly HeldAction[] } | null;
-  /** False if either side is another than the version that was shown. */
   choose(path: string, version: string, action: HeldAction, signal: AbortSignal): Promise<boolean>;
+  incomingDetails?(path: string): IncomingHoldInfo | null;
+  compare?(path: string, signal: AbortSignal): Promise<IncomingComparison | null>;
   keepBranch(head: string, signal: AbortSignal): Promise<boolean>;
   followAgain(head: string, signal: AbortSignal): Promise<boolean>;
   place(path: string): FilePlace | null;
@@ -271,9 +279,21 @@ export const syncStatus = operation({
   example: { input: { file: "Plan.md" } },
 });
 
+const incomingDetail = shape({
+  author: orNull(text(80)),
+  authorName: words,
+  rule: orNull(text(1_000)),
+  commit: text(80),
+  at: moment(),
+  kind: one("edit", "create", "delete", "move"),
+  from: orNull(text(1_000)),
+  because: orNull(text(1_000)),
+  canDecide: flag(),
+});
 const heldFile = shape({
   path, why: one(heldReasons), says: words,
   version: text(200, { zh: "两边内容的编号，选择时原样交回", en: "Names both contents; hand it back with the choice" }), actions: list(one(heldActions), 2),
+  incoming: maybe(incomingDetail),
 });
 export type HeldBack = Of<typeof heldFile>;
 export const heldPage = 100;
@@ -284,6 +304,23 @@ export const syncHeld = operation({
   input: shape({ offset: maybe(whole(0, Number.MAX_SAFE_INTEGER, { zh: "跳过前面多少个文件", en: "How many files to skip" })) }),
   output: shape({ total: whole(0, Number.MAX_SAFE_INTEGER), files: list(heldFile, heldPage) }),
   example: { input: {} },
+});
+
+export const syncCompareHeld = operation({
+  id: "sync.compare-held", feature: "sync.skipped-files", does: "read", agent: "may", uses: [transport], when: { device: "computer" },
+  name: { zh: "对比未同步的到达修改", en: "Compare a held incoming change" },
+  what: { zh: "查看本地保留版本与到达版本的差异、作者、规则和提交编号。", en: "Shows the local copy, the arriving version, the proven author, the rule and the commit of a held incoming change." },
+  input: shape({ path }),
+  output: shape({
+    path,
+    version: text(200),
+    local: orNull(text(2_000_000)),
+    incoming: orNull(text(2_000_000)),
+    base: orNull(text(2_000_000)),
+    binary: flag(),
+    detail: incomingDetail,
+  }),
+  refuses: { missing: { zh: "找不到这项等待核对的到达修改。", en: "There is no held incoming change at this path." } },
 });
 
 export const syncChoose = operation({
@@ -368,7 +405,7 @@ export const syncModule = contract({
   signals: [syncChanged],
   needs: [docmodelModule], reads: [registeredFiles], events: conflictEvents,
   operations: {
-    syncChoose, chooseDevice, endHold, followAgain, syncHeld, syncHold, importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
+    syncChoose, chooseDevice, syncCompareHeld, endHold, followAgain, syncHeld, syncHold, importTeamConflicts: oldConflictWriter.team, importSoloConflicts: oldConflictWriter.solo,
     keepBranch, keepConflictReceipt, listConflicts, markEditing, syncNow, openSync, syncPause, syncPresence, readConflict,
     recordChoice, recordConflict, recordHold, syncRelease, resolveFileConflict, syncResume, syncSettle, showConflicts, syncStatus, takeHeld,
   },

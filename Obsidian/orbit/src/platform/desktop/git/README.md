@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This developer guide was written by an agent and awaits human review.
-
 Import [openGit](index.ts) from desktop code only. Share a handle per root. Git 2.46 or newer provides `for-each-ref --include-root-refs` for HEAD alongside ordinary refs. Orbit checks the caller’s preferred Git path (e.g. from obsidian-git) in PATH or standard install folders, skips old versions and never selects Git inside the vault. Linked worktrees, packed refs, reftable, SHA-1 and SHA-256 work. A missing or unusable explicit program stops the check. Clear the setting for automatic discovery. A shallow clone fails with `shallow` unless `historyOnly` is set. The [note source](../history/git.ts) lists and reads the available versions as partial history without claiming original line authors. A bare repository or the Git directory itself is not a vault root.
 
 ```ts

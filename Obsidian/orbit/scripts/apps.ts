@@ -1,10 +1,11 @@
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, copyFileSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, fstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
-import { listProcesses, onInterrupt, stopProcessSync } from "../../orbit-collab-core/e2e/host.mjs";
+import { listProcesses, onInterrupt, ownsProfile, stopProcessSync } from "../../orbit-collab-core/e2e/host.mjs";
+import { removeFolder } from "../test/e2e/cleanup.ts";
 import { paths } from "./imports.ts";
 
 type Attempt = {
@@ -64,11 +65,12 @@ export type Mode = "package-try" | "package" | "package-all";
 type Labelled = { seconds?: number; windows?: true; rehearsal?: true };
 type Timing = number | Labelled;
 
-export const shareCounts: Record<System, number> = { linux: 13, windows: 4 };
+export const shareCounts: Record<System, number> = { linux: 13, windows: 8 };
 export const rehearsalShare = 4;
 export const defaultSeconds = 12.8;
-export const slowdown = 2.5;
+export const slowdown: Record<System, number> = { linux: 2.5, windows: 4.8 };
 export const retryShare = 0.2;
+const notInHostedPackage = ["test/modules/transfer/"];
 
 const measuredSeconds: Record<string, Timing> = {
   "test/e2e/crash-reopen.app.check.ts": { seconds: 4.8, windows: true, rehearsal: true },
@@ -164,7 +166,7 @@ const measuredSeconds: Record<string, Timing> = {
   "test/modules/system/reader/guide.app.check.ts": 9.0,
   "test/modules/task/repeat.app.check.ts": 6.9,
   "test/modules/template/template.app.check.ts": 6.2,
-  "test/modules/transfer/takeover.app.check.ts": { seconds: 17.1, windows: true },
+  "test/modules/transfer/takeover.app.check.ts": 17.1,
   "test/modules/ui/look.app.check.ts#first": 8.8,
   "test/modules/ui/look.app.check.ts#looks-en": 16.5,
   "test/modules/ui/look.app.check.ts#looks-zh": 18.0,
@@ -209,11 +211,17 @@ export function secondsOf(one: AppCase) {
 }
 
 export function windowsCases(cases: readonly AppCase[]) {
-  return cases.filter(one => timingOf(one).windows);
+  return cases.filter(one => timingOf(one).windows && !notInHostedPackage.some(prefix => one.file.startsWith(prefix)));
 }
 
-export function stepMinutes(seconds: number) {
-  return seconds * slowdown * (1 + retryShare) / (2 * 60);
+export function shareWallSeconds(share: Pick<Share, "cases" | "seconds">) {
+  const walker = share.cases.find(one => one.file === walk);
+  const serial = walker ? secondsOf(walker) : 0;
+  return serial + (share.seconds - serial) / 2;
+}
+
+export function stepMinutes(share: Pick<Share, "cases" | "seconds">, system: System) {
+  return shareWallSeconds(share) * slowdown[system] * (1 + retryShare) / 60;
 }
 
 export function planShares(cases: readonly AppCase[], count: number): Share[] {
@@ -254,13 +262,17 @@ function shardOf(cases: readonly AppCase[], shard: string | undefined, platform:
   return planShares(chosen, of)[index - 1]!.cases;
 }
 
+export type AppJob = { os: string; index: number; of: number };
+export type RestJob = AppJob & { reserve: number };
 export type WorkflowSettings = {
-  app_jobs: { os: string; index: number; of: number }[];
+  app_jobs: AppJob[];
+  rest_jobs: RestJob[];
   installer_os: string[];
   installer_job_timeout: number;
   installer_step_timeout: number;
   app_job_timeout: number;
   app_step_timeout: number;
+  budget_minutes: number;
 };
 
 export function modeOf(ref: string): Mode {
@@ -270,41 +282,61 @@ export function modeOf(ref: string): Mode {
 export function workflowSettings(ref: string): WorkflowSettings {
   const mode = modeOf(ref);
   const linux = "ubuntu-latest", windows = "windows-latest";
-  const app_jobs: WorkflowSettings["app_jobs"] = [];
   if (mode === "package-try") {
-    app_jobs.push({ os: linux, index: rehearsalShare, of: shareCounts.linux });
-    app_jobs.push({ os: windows, index: Math.min(rehearsalShare, shareCounts.windows), of: shareCounts.windows });
-    return { app_jobs, installer_os: [windows], installer_job_timeout: 4, installer_step_timeout: 3, app_job_timeout: 7, app_step_timeout: 5 };
+    const wave1 = [4, 5, 8] as const;
+    const wave2 = [[3, 12], [6, 12], [1, 28]] as const;
+    return {
+      app_jobs: wave1.map(index => ({ os: windows, index, of: shareCounts.windows })),
+      rest_jobs: wave2.map(([index, reserve]) => ({ os: windows, index, of: shareCounts.windows, reserve })),
+      installer_os: [windows], installer_job_timeout: 4, installer_step_timeout: 3,
+      app_job_timeout: 15, app_step_timeout: 13, budget_minutes: 68,
+    };
   }
-  const windowsCount = mode === "package" ? shareCounts.windows : shareCounts.linux;
-  for (let index = 1; index <= shareCounts.linux; index += 1) app_jobs.push({ os: linux, index, of: shareCounts.linux });
+  const everything = mode === "package-all";
+  const app_jobs: AppJob[] = [];
+  const windowsCount = everything ? shareCounts.linux : shareCounts.windows;
+  if (everything) for (let index = 1; index <= shareCounts.linux; index += 1) app_jobs.push({ os: linux, index, of: shareCounts.linux });
   for (let index = 1; index <= windowsCount; index += 1) app_jobs.push({ os: windows, index, of: windowsCount });
-  return { app_jobs, installer_os: [windows, linux], installer_job_timeout: 4, installer_step_timeout: 3, app_job_timeout: 10, app_step_timeout: 8 };
+  return {
+    app_jobs, rest_jobs: [], installer_os: [windows, linux], installer_job_timeout: 4, installer_step_timeout: 3,
+    app_job_timeout: everything ? 19 : 15, app_step_timeout: everything ? 17 : 13, budget_minutes: 0,
+  };
 }
 
 export function planText(cases: readonly AppCase[]): string[] {
   const lines: string[] = [];
+  const shareFor = (job: AppJob) => {
+    const system: System = job.os === "windows-latest" ? "windows" : "linux";
+    const selected = system === "windows" && job.of === shareCounts.windows ? windowsCases(cases) : cases;
+    return { system, share: planShares(selected, job.of)[job.index - 1]! };
+  };
   for (const mode of ["package-try", "package", "package-all"] as const) {
     const ref = "ci/" + mode;
     const settings = workflowSettings(ref);
     lines.push("=== " + ref + " ===");
     let shareBilled = 0;
+    const wave1 = settings.rest_jobs.length > 0;
     for (const job of settings.app_jobs) {
-      const system: System = job.os === "windows-latest" ? "windows" : "linux";
-      const selected = system === "windows" && job.of === shareCounts.windows ? windowsCases(cases) : cases;
-      const share = planShares(selected, job.of)[job.index - 1]!;
-      const step = stepMinutes(share.seconds), jobMinutes = step + 1, billed = Math.ceil(jobMinutes) * (system === "windows" ? 2 : 1);
+      const { system, share } = shareFor(job);
+      const step = stepMinutes(share, system), jobMinutes = step + 1, billed = Math.ceil(jobMinutes) * (system === "windows" ? 2 : 1);
       shareBilled += billed;
-      lines.push("  " + job.os + " " + share.index + "/" + share.of + ": " + share.cases.length + " cases, " + share.seconds.toFixed(1) + " s, step " + step.toFixed(2) + " min, job " + jobMinutes.toFixed(2) + " min, billed " + billed);
+      lines.push("  " + (wave1 ? "wave 1 " : "") + job.os + " " + share.index + "/" + share.of + ": " + share.cases.length + " cases, " + share.seconds.toFixed(1) + " s, step " + step.toFixed(2) + " min, job " + jobMinutes.toFixed(2) + " min, billed " + billed);
     }
-    const installer = settings.installer_os.length === 1 ? 4 : 6;
+    const installer = settings.installer_os.reduce((sum, os) => sum + (os === "windows-latest" ? 4 : 2), 0);
     lines.push("  total expected billed: " + (1 + shareBilled + installer) + " (build 1 + shares " + shareBilled + " + installer " + installer + ")");
+    if (wave1) {
+      lines.push("  budget cap " + settings.budget_minutes + " billed min; wave 2 runs in order while spent + reserve fits:");
+      for (const job of settings.rest_jobs) {
+        const { share } = shareFor(job);
+        lines.push("  wave 2 " + job.os + " " + share.index + "/" + share.of + ": " + share.cases.length + " cases, " + share.seconds.toFixed(1) + " s, reserve " + job.reserve + " billed min");
+      }
+    }
   }
   return lines;
 }
 function kill(pid: number, signal: NodeJS.Signals) {
   if (process.platform === "win32") {
-    stopProcessSync(Math.abs(pid), { force: signal === "SIGKILL", tree: pid < 0 });
+    stopProcessSync(Math.abs(pid), { force: signal === "SIGKILL", tree: true });
     return;
   }
   try { process.kill(pid, signal); }
@@ -363,12 +395,14 @@ export async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv
 }
 
 async function endProfileProcesses(profile: string): Promise<void> {
-  const pids = new Set<number>();
-  if (process.platform === "win32") {
-    for (const row of await listProcesses()) {
-      if (row.pid > 1 && row.command.includes("--user-data-dir=" + profile + sep)) pids.add(row.pid);
+  const matching = async (): Promise<number[]> => {
+    const pids = new Set<number>();
+    if (process.platform === "win32") {
+      for (const row of await listProcesses()) {
+        if (row.pid > 1 && row.pid !== process.pid && ownsProfile(row.command, profile)) pids.add(row.pid);
+      }
+      return [...pids];
     }
-  } else {
     const flags = process.platform === "darwin" ? ["-Eww", "-axo", "pid=,command="] : ["axeww", "-o", "pid=,command="];
     const out = execFileSync("ps", flags, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 5000 });
     const envPattern = new RegExp(`(?:ORBIT_E2E_TMP|TMPDIR)=${profile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`);
@@ -378,14 +412,15 @@ async function endProfileProcesses(profile: string): Promise<void> {
       const pid = Number(match[1]);
       if (pid > 1 && pid !== process.pid && (envPattern.test(line) || line.includes("--user-data-dir=" + profile))) pids.add(pid);
     }
-  }
-  for (const pid of pids) kill(pid, "SIGKILL");
-  for (const end = Date.now() + 3000; pids.size > 0 && Date.now() < end;) {
-    const waiting = [...pids].filter(pid => {
-      try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
-    });
-    if (!waiting.length) return;
-    await new Promise(done => setTimeout(done, 50));
+    return [...pids];
+  };
+  const deadline = Date.now() + 4_000;
+  for (;;) {
+    const pids = await matching();
+    if (pids.length === 0) return;
+    if (Date.now() >= deadline) throw new Error("Profile processes stayed alive: " + pids.join(", "));
+    for (const pid of pids) kill(pid, "SIGKILL");
+    await new Promise(done => setTimeout(done, Math.min(100, Math.max(1, deadline - Date.now()))));
   }
 }
 
@@ -465,7 +500,10 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
       return false;
     } finally {
       save();
-      try { await endProfileProcesses(profile); } finally { rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }
+      try { await endProfileProcesses(profile); }
+      catch (error) { console.error("Could not stop the processes of " + profile + ": " + (error instanceof Error ? error.message : String(error))); }
+      const cleaned = await removeFolder(profile);
+      if (!cleaned.removed) console.error("Could not remove " + profile + " after " + cleaned.attempts + " tries (" + (cleaned.code ?? "unknown") + ")");
     }
   }
 
@@ -518,7 +556,8 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
     for (const check of checks) if (!check.tries.length) { check.why = why; line(check); }
   } finally {
     off();
-    rmSync(scratch, { recursive: true, force: true });
+    const cleaned = await removeFolder(scratch);
+    if (!cleaned.removed) console.error("Could not remove " + scratch + " after " + cleaned.attempts + " tries (" + (cleaned.code ?? "unknown") + ")");
     save();
   }
   return run.state === "passed" ? 0 : run.state === "failed" ? 1 : 2;

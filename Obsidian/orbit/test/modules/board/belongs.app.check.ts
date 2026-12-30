@@ -154,7 +154,7 @@ try {
     await title(say("关于 Shorebirds", "About Shorebirds"))
     assert.equal((await tasks()).length, 2)
     await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:board.refresh") })
-    await hand.until("it says so", words => document.body.innerText.includes(words), say("看板已是最新", "The board is up to date"))
+    await hand.until("it says so", words => document.body.innerText.includes(words), say("已重新读取这台设备的记录和笔记，未进行同步：这台设备未启用 Git 同步", "Reread the records and notes on this device. Sync did not run: Git is switched off on this device"))
     await stand.rest()
     await hand.picture("12-refreshed")
   })

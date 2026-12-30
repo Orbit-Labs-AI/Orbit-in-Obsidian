@@ -1,7 +1,7 @@
 export type Side = "here" | "mini";
-export type JourneyId = "comment-reply" | "paragraphs" | "same-sentence" | "offline" | "quit-unsent" | "while-asleep" | "day-of-work";
+export type JourneyId = "comment-reply" | "paragraphs" | "same-sentence" | "offline" | "quit-unsent" | "while-asleep" | "day-of-work" | "moves-later";
 export type AdapterName = "dev23" | "orbit";
-export type Capability = "pause" | "revision" | "note-authorship" | "sync-status" | "conflict-ui" | "comments" | "incoming-notes" | "tasks" | "decisions";
+export type Capability = "pause" | "revision" | "note-authorship" | "sync-status" | "conflict-ui" | "comments" | "incoming-notes" | "tasks" | "decisions" | "reviews";
 export type CheckWord = "passed" | "failed" | "unproven";
 
 export interface UnprovenGap {
@@ -63,10 +63,30 @@ export interface VaultFileEntry {
   size: number;
 }
 
+export interface BallotSummary {
+  voter: string;
+  labels: string[];
+}
+
 export interface RecordSummary {
   id: string;
   text: string;
   author: string;
+  state?: string;
+  finishedBy?: string;
+  ballots?: BallotSummary[];
+}
+
+export interface ReviewAnswer {
+  person: string;
+  state: string;
+}
+
+export interface ReviewSummary {
+  path: string;
+  state: string;
+  round?: number;
+  answers: ReviewAnswer[];
 }
 
 export type DayActionKind =
@@ -134,11 +154,14 @@ export interface Look {
   notes?: Record<string, string>;
   tasks?: RecordSummary[];
   decisions?: RecordSummary[];
+  reviews?: ReviewSummary[];
 }
 
 export interface SideWords {
   note?: string;
   comment?: string;
+  task?: string;
+  decision?: string;
 }
 
 export interface Plan {
@@ -152,11 +175,37 @@ export interface Plan {
   dayActions?: DayAction[];
 }
 
+export type RightsCheck =
+  | "self-promote" | "maintainers" | "appoint-maintainer" | "accept-appointment"
+  | "remove-maintainer" | "after-removal" | "observe-removed";
+
+export interface RightsEvidence {
+  joinerPerson?: string;
+  selfPromoteRefused?: boolean;
+  selfPromoteError?: string;
+  joinerMaintainsBefore?: boolean | null;
+  joinerMaintainersBefore?: string[];
+  adminMaintains?: boolean | null;
+  adminMaintainers?: string[];
+  appointed?: boolean;
+  appointedError?: string;
+  joinerMaintainsAppointed?: boolean | null;
+  joinerMaintainersAppointed?: string[];
+  removedMaintainer?: boolean;
+  removedMaintainerError?: string;
+  joinerMaintainsAfter?: boolean | null;
+  joinerMaintainersAfter?: string[];
+  removedWriteRefused?: boolean;
+  removedWriteError?: string;
+  adminMaintainersAfter?: string[];
+}
+
 export interface ReportChecks {
   remoteUnchangedBeforeReopen?: boolean;
   cutOffReachedRemote?: boolean;
   hereLidClosed?: boolean;
   miniLidClosed?: boolean;
+  rights?: RightsEvidence;
 }
 
 export interface Report {
@@ -170,6 +219,7 @@ export interface Report {
   machine: string;
   ownApp: boolean;
   adapter?: AdapterName;
+  adapters?: AdapterName[];
   orderSeed?: string;
   looks: Record<string, Look>;
   checks?: ReportChecks;
@@ -226,13 +276,19 @@ export type Step =
   | { do: "deleteNote"; path: string }
   | { do: "createTask"; title: string }
   | { do: "createDecision"; question: string; options: string[] }
+  | { do: "finishTask"; title: string }
+  | { do: "voteDecision"; question: string; option: string }
+  | { do: "answerReview"; path: string; verdict: "approved" | "changes-requested" }
+  | { do: "upgrade"; adapter: AdapterName; founding?: boolean }
   | { do: "commentText"; note: string; anchor: string; text: string }
   | { do: "markLidClosed"; side: Side }
-  | { do: "lookVault"; moment: string; readPaths: string[] };
+  | { do: "lookVault"; moment: string; readPaths: string[] }
+  | { do: "rights"; check: RightsCheck };
 
 export interface JourneyOrder {
   journey: JourneyId;
   words: SideWords;
+  allWords?: Record<Side, SideWords>;
   orderSeed?: string;
   dayActions?: DayAction[];
 }
@@ -241,6 +297,7 @@ export interface Order {
   side: Side;
   run: string;
   login: string;
+  otherLogin?: string;
   adapter: AdapterName;
   journeys: JourneyOrder[];
   seed?: { repository: string; host: string };

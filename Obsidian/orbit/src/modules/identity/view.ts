@@ -7,6 +7,7 @@ import {
   linkRecords,
   listAgents,
   listDevices,
+  openIdentity,
   removeDevice,
   renewDevice,
   takeFolder,
@@ -16,7 +17,7 @@ import {
   updateAgent,
 } from "../../contracts/identity.ts";
 import type { DeviceRow, Here, Member, Place, Source } from "../../contracts/identity.ts";
-import type { Gesture, Screen, Stay } from "../../kernel/index.ts";
+import type { Gesture, Screen, Stay, Unconfirmed } from "../../kernel/index.ts";
 import {
   ActionRow,
   Advanced,
@@ -95,11 +96,16 @@ const dayLabel = (day: string, nowMs: number): Words => {
 const sourceOf = (input: unknown): Source | null =>
   typeof input === "object" && input !== null && "source" in input && typeof input.source === "string" ? input.source : null;
 
+export interface UnconfirmedSource {
+  read(): readonly Unconfirmed[];
+  watch(hear: () => void, signal: AbortSignal): () => void;
+}
 interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
   readonly oldAnswer: (source: string) => string | null;
-  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly role: (member: Member) => "administrator" | "maintainer" | null; readonly folders: () => Waiting | null } | undefined;
+  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly isAdmin?: () => boolean; readonly role: (member: Member) => "administrator" | "maintainer" | null; readonly folders: () => Waiting | null } | undefined;
+  readonly unconfirmed?: UnconfirmedSource | undefined;
 }
 interface Pressed { readonly press: Gesture | undefined }
 
@@ -118,7 +124,7 @@ const IdentityPage = component(
     states: { rest: ["平时", "At rest"] },
   },
   ui => {
-    const { surface, claimPerson, oldAnswer, team } = ui.props.peek().deps;
+    const { surface, claimPerson, oldAnswer, team, unconfirmed } = ui.props.peek().deps;
     const { screen, stay, ground, life } = surface;
     const focusSource = sourceOf(screen.input);
     const asked = (screen.input ?? {}) as { readonly invitedBy?: string; readonly show?: string };
@@ -180,6 +186,7 @@ const IdentityPage = component(
     stay.on(identityChanged, () => { syncOldLink(); scheduleRefresh(); });
     life.own(stay.live(known, {}, () => { syncOldLink(); scheduleRefresh(); }));
     life.own(stay.live(devices, {}, () => { scheduleRefresh(); }));
+    if (unconfirmed) life.own(unconfirmed.watch(scheduleRefresh, life.signal));
 
     let answered: { readonly at: Element; readonly source: Source } | null = null;
     ui.drawn(() => {
@@ -226,18 +233,32 @@ const IdentityPage = component(
         ),
       });
 
+    const colleagueRemove = (row: DeviceRow): "admin" | "local" | null => {
+      if (!team || row.is === "this" || row.is === "mine" || row.is === "was-mine" || row.former || row.source.startsWith("old:")) return null;
+      const mePerson = read.peek()?.info.person, owner = row.whose ?? row.person;
+      if (owner === null || (mePerson !== undefined && owner === mePerson)) return null;
+      return team.isAdmin?.() ? "admin" : "local";
+    };
+    const removeLabel = (kind: "admin" | "local" | null): Words =>
+      kind === "admin" ? W.revokeTeam : kind === "local" ? W.stopTrusting : W.remove;
+
     const removing = (row: DeviceRow) => {
       const label = deviceLabel(row.name);
+      const kind = colleagueRemove(row);
+      const title = kind === "admin" ? W.revokeTeamTitle : kind === "local" ? W.stopTrustingTitle : W.removeTitle;
+      const says = kind === "admin" ? W.revokeTeamSays : kind === "local" ? W.stopTrustingSays : W.removeSays;
+      const actLabel = kind === "admin" ? W.revokeTeamConfirm : kind === "local" ? W.stopTrustingConfirm : W.removeConfirm;
+      const doneToast = kind === "admin" ? W.revokedTeamToast : kind === "local" ? W.stoppedTrustingToast : W.removedToast;
       return Object.assign(
         (from: From) => confirm({
-          title: fill(W.removeTitle, { name: label }),
-          says: W.removeSays,
+          title: fill(title, { name: label }),
+          says,
           tone: "danger",
           act: {
-            label: W.removeConfirm,
+            label: actLabel,
             onPress: async ({ event }) => {
               await answer(row.source, by => stay.call(removeDevice, { key: row.source }, by))({ ...from, event });
-              toast(ground, { text: fill(W.removedToast, { name: label }) });
+              toast(ground, { text: fill(doneToast, { name: label }) });
             },
           },
         })(from),
@@ -305,7 +326,8 @@ const IdentityPage = component(
 
     const trusting = (row: DeviceRow, label: Words, tone: "main" | "quiet", person?: string) =>
       h(Button, { label, tone, onPress: answer(row.source, by => stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy], ...person && { person } }, by)) });
-    const removal = (row: DeviceRow) => h(UnfoldingAction, { icon: "x", label: W.remove, toward: "start", onPress: removing(row) });
+    const removal = (row: DeviceRow) =>
+      h(UnfoldingAction, { icon: "x", label: removeLabel(colleagueRemove(row)), toward: "start", onPress: removing(row) });
     const linking = (source: Source, linked: boolean) =>
       h(Button, { label: linked ? W.takeBack : W.iWroteThat, onPress: async ({ event }) => { await stay.call(linked ? unlinkRecords : linkRecords, { source }, pressed(event)); } });
 
@@ -314,7 +336,7 @@ const IdentityPage = component(
       const owner = team && claim ? colleague(team.members, claim, info.person)?.person : claim;
       if (row.is === "stopped" || row.removedBefore) return [
         trusting(row, W.stillMine, "quiet"),
-        h(Button, { label: W.remove, tone: leads ? "danger" : "quiet", onPress: removing(row) }),
+        h(Button, { label: removeLabel(colleagueRemove(row)), tone: leads ? "danger" : "quiet", onPress: removing(row) }),
       ];
       switch (row.is) {
         case "this":
@@ -324,7 +346,7 @@ const IdentityPage = component(
             trusting(row, W.itsMine, leads ? "main" : "quiet"),
             owner && owner !== info.person ? trusting(row, W.belongsOther, "quiet", owner) : null,
             h(Button, { label: W.notMine, onPress: answer(row.source, by => stay.call(unlinkRecords, { source: row.source }, by)) }),
-            h(UnfoldingAction, { icon: "ellipsis", label: W.more, toward: "start", onPress: menu([{ id: "remove", label: W.remove, icon: "trash-2", section: "danger", onPress: removing(row) }]) }),
+            h(UnfoldingAction, { icon: "ellipsis", label: W.more, toward: "start", onPress: menu([{ id: "remove", label: removeLabel(colleagueRemove(row)), icon: "trash-2", section: "danger", onPress: removing(row) }]) }),
           ];
         case "was-mine":
         case "not-mine":
@@ -394,7 +416,7 @@ const IdentityPage = component(
       if (mode.value === "join" && naming) return naming.draw(mine);
       if (mode.value === "members" && listing) return listing.draw(head());
       if (mode.value === "groups" && grouping) return grouping.draw(head());
-      if (comparing && (mode.value === "invite" || mode.value === "devices")) return comparing.draw(rows, info, mode.value === "invite" ? invited : undefined);
+      if (comparing && (mode.value === "invite" || mode.value === "devices")) return comparing.draw(rows, info, mode.value === "invite" ? invited : undefined, mode.value === "invite" ? asked.invitedBy : undefined);
       const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
       const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
@@ -416,6 +438,27 @@ const IdentityPage = component(
           [...page.devices, ...page.leaving].map(line => lineOf(line, info, page.leads)),
           page.leaving.some(({ row }) => !row.former) && h(SettingIntro, { text: W.vaultCopy }),
           rows.length === 1 && h(SettingItemRow, { key: "another", icon: "plus", name: W.anotherDevice, beside: info.key ? W.oneDeviceHint : W.notYetHint })),
+        (unconfirmed?.read() ?? []).length > 0 && h(SettingGroup, { key: "unconfirmed", name: W.unconfirmed },
+          (unconfirmed?.read() ?? []).map(({ act, reason, signer }) => {
+            const who = team?.members.of(act.by.person)?.name ?? act.by.person;
+            const at = Number.isNaN(Date.parse(act.at)) ? act.at : new Date(act.at).toISOString().slice(0, 16).replace("T", " ");
+            const kind = act.op === "review.approve" ? W.unconfirmedApprove
+              : act.op === "review.send-back" ? W.unconfirmedSendBack
+                : act.op === "decision.vote" || act.op === "decision.withdraw-vote" ? W.unconfirmedBallot
+                  : act.op === "decision.conclude" || act.op === "decision.apply" || act.op === "decision.reopen" ? W.unconfirmedOutcome
+                    : act.op === "decision.archive" || act.op === "decision.restore" ? W.unconfirmedArchive
+                      : act.op === "identity.update-member" || act.op === "identity.create-member" || act.op === "identity.delete-member" ? W.unconfirmedMember
+                        : act.op === "identity.join" ? W.unconfirmedJoin
+                          : act.op === "review.submit" ? W.unconfirmedReviewSubmit
+                            : act.op === "decision.create" ? W.unconfirmedDecisionCreate
+                              : W.unconfirmedOther;
+            return h(SettingItemRow, {
+              key: "unconfirmed:" + act.act, id: "unconfirmed:" + act.act, icon: "shield-check", name: kind,
+              beside: fill(W.unconfirmedWho, { who: asWritten(who), at }),
+              notes: [reason === "signature" ? W.unconfirmedSignature : W.unconfirmedDevice],
+            }, reason === "device" && signer ? h(ActionRow, { label: W.unconfirmed },
+              h(Button, { label: W.unconfirmedDeviceLink, tone: "quiet", onPress: async () => { await stay.call(openIdentity, { source: signer }); } })) : null);
+          })),
         h(SettingGroup, { key: "agents", name: W.localAgentsHead }, page.agents.map(({ id, name, beside, turn }) => h(
           SettingItemRow,
           { key: id, icon: "orbit", name: asWritten(name), ...beside && { beside } },
@@ -451,7 +494,7 @@ const IdentityPage = component(
           silent.map(row => h(
             SettingItemRow,
             { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
-            h(Button, { label: W.remove, onPress: removing(row) }),
+            h(Button, { label: removeLabel(colleagueRemove(row)), onPress: removing(row) }),
           )),
           h(SettingItemRow, { key: "diagnostics", icon: "info", name: W.diagnosticsName, beside: page.diagnostics }),
           info.key !== null && h(
@@ -465,8 +508,8 @@ const IdentityPage = component(
   },
 );
 
-export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"], team?: ViewDeps["team"]) {
+export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"], team?: ViewDeps["team"], unconfirmed?: UnconfirmedSource) {
   return (screen: Screen, stay: Stay) => {
-    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer, team } }));
+    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer, team, unconfirmed } }));
   };
 }

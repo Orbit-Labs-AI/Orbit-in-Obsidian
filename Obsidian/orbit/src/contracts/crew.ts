@@ -2,7 +2,8 @@ import {
   collection, dialog, flag, key, list, maybe, moment, number, one, operation, orNull, point, Refusal, setting, settingsPart, shape, text, whole, writes,
   type Look, type Of, type Rec, type Words,
 } from "../kernel/index.ts";
-import type { State, Why } from "./agent.ts";
+import type { RunKey } from "./agent.ts";
+import { reasons, states } from "./agent-state.ts";
 import type { RequestKey } from "./mention.ts";
 import { processes } from "./services.ts";
 
@@ -17,11 +18,6 @@ export const crewLimits = {
   maxTimeoutMinutes: 240,
 } as const;
 
-const partStates = ["waiting", "working", "publishing", "answered", "failed", "stopped"] as const satisfies readonly [State, ...State[]];
-const partReasons = [
-  "expired", "interrupted", "unclear", "unavailable", "limit", "provider",
-  "busy", "model", "steps", "time", "changed", "rule", "cut", "no-answer", "not-placed", "signed-out", "program", "tools",
-] as const satisfies readonly [Why, ...Why[]];
 
 export const programKinds = {
   claude: { zh: "Claude Code", en: "Claude Code" },
@@ -111,23 +107,23 @@ export const crewRefusals = {
   },
   "cross-person": {
     zh: "来自他人的请求不能拆成多个 Swarm 子任务。",
-    en: "A request from another person cannot be split among several agents.",
+    en: "A request from another person cannot be split into multiple Swarm subtasks.",
   },
   "depth-limit": {
     zh: "Swarm 最多嵌套两层，不能继续向下拆分。",
-    en: "Swarm parts can go at most two levels deep.",
+    en: "Swarm subtasks can be nested at most two levels deep and cannot be split further.",
   },
   "parts-limit": {
     zh: "同一次请求最多拆分为 12 个子任务。",
-    en: "One request can split into at most 12 parts in all.",
+    en: "One request can be split into at most 12 subtasks.",
   },
   "at-once-limit": {
     zh: "同时运行的子任务已达上限，请等待其中一个结束。",
-    en: "The limit on parts running at once is reached; wait for one to finish.",
+    en: "The maximum number of concurrently running subtasks is reached; wait for one to finish.",
   },
   "not-running": {
     zh: "只有正在运行中的请求才能拆分或停止子任务。",
-    en: "Only an active run can start or stop a part.",
+    en: "Only an active run can start or stop a subtask.",
   },
   "program-missing": {
     zh: "这台电脑上没有找到对应的 Agent 程序。",
@@ -138,12 +134,20 @@ export const crewRefusals = {
     en: "Check this program first, then connect it.",
   },
   "notice-changed": {
-    zh: "说明刚刚变了，请再看一遍。",
-    en: "The notice has just changed. Please read it again.",
+    zh: "说明刚刚已更改，请重新阅读。",
+    en: "The description has just changed. Please read it again.",
   },
   "not-trusted": {
     zh: "只有这台设备的本人可以管理其他 Agent 程序或停止 Swarm 子任务。",
-    en: "Only the person of this device can manage external agent programs or stop swarm parts.",
+    en: "Only the person using this device can manage external agent programs or stop Swarm subtasks.",
+  },
+  model: {
+    zh: "这个程序现在没有这个模型或思考档位，请换一个。",
+    en: "This program doesn’t offer this model or thinking level now. Choose another.",
+  },
+  secret: {
+    zh: "这段文字里可能有密钥或登录凭据，不能交给 Swarm 子任务。",
+    en: "This text may hold a key or sign-in credential, so it can’t be handed to a Swarm part.",
   },
 } as const satisfies Record<string, Words>;
 export type CrewRefusal = keyof typeof crewRefusals;
@@ -194,7 +198,7 @@ export type ProgramRow = Rec<typeof programs>;
 export const swarmParts = collection({
   id: "agent.parts",
   feature: "agent.swarm",
-  name: { zh: "Swarm 子任务", en: "Swarm parts" },
+  name: { zh: "Swarm 子任务", en: "Swarm subtasks" },
   place: "device",
   key: { part: key("part") },
   fields: {
@@ -205,18 +209,21 @@ export const swarmParts = collection({
     depth: whole(1, crewLimits.maxDepth),
     agent: text(40),
     title: text(200),
+    prompt: text(60_000),
+    name: maybe(text(80)),
+    place: maybe(text(80)),
     model: maybe(text(200)),
     thinking: maybe(text(80)),
-    state: one(partStates),
+    state: one(states),
     activity: text(crewLimits.maxActivity),
-    why: maybe(one(partReasons)),
+    why: maybe(one(reasons)),
     cost: maybe(costRecord),
     result: maybe(text(200_000)),
     session: text(80),
     startedAt: text(40),
     endedAt: maybe(text(40)),
   },
-  quiet: ["activity", "cost", "result"],
+  quiet: ["activity", "cost", "result", "prompt"],
 });
 export type SwarmPartRow = Rec<typeof swarmParts>;
 export type PartKey = KeyOfPart;
@@ -234,13 +241,13 @@ export const atOnce = setting({
   normal: 2,
   name: { zh: "并行 Swarm 子任务", en: "Parallel Swarm subtasks" },
   short: { zh: "并行子任务", en: "Parallel subtasks" },
-  what: { zh: "这台设备每次只处理一个请求，其中最多有四个子任务并行运行。", en: "This device handles one request at a time, with at most four Swarm subtasks in parallel." },
+  what: { zh: "每个请求同时最多运行这么多个 Swarm 子任务；这台设备上所有请求合计最多四个。", en: "Each request runs at most this many Swarm subtasks at once; on this device all requests together run at most four." },
   words: [
     { zh: "并发 同时 排队 数量", en: "parallel concurrency queue" },
     { zh: "Agent 太占电脑", en: "agents slow down my computer" },
   ],
   says: {
-    some: { zh: "这台设备同时最多运行 {<n> 个 Swarm 子任务}。", en: "This device runs up to {<n|subtask|subtasks>} at once per Swarm request." },
+    some: { zh: "这台设备上每个请求同时最多运行 {<n> 个 Swarm 子任务}。", en: "On this device each request runs up to {<n|subtask|subtasks>} at once." },
   },
 });
 
@@ -264,9 +271,9 @@ export const maxMinutes = setting({
   order: 20,
   type: whole(1, crewLimits.maxTimeoutMinutes, { zh: "分钟", en: "minutes" }),
   normal: 60,
-  name: { zh: "一次最长运行多久", en: "Longest run" },
+  name: { zh: "单次运行时长上限", en: "Longest run" },
   short: { zh: "一次最长", en: "Longest run" },
-  what: { zh: "到时间后停下，已经做的保留，可以继续。", en: "Then it stops; what is done stays, and it can go on." },
+  what: { zh: "设置 Agent 单次运行的最长时间。到时停止，已完成的内容保留，可以继续运行。", en: "Sets the longest time of a single run. The agent then stops; what is done stays, and the run can be continued." },
   words: [
     { zh: "时间 限制 超时 运行多久", en: "time limit timeout duration" },
     { zh: "Agent 中途停了", en: "agent stopped halfway" },
@@ -289,7 +296,7 @@ export const programPaths = setting({
   normal: [],
   name: { zh: "其他 Agent 程序的位置", en: "Where other agent programs are" },
   short: { zh: "其他 Agent 程序", en: "Other agent programs" },
-  what: { zh: "只在 Orbit 找不到已经安装的程序时需要。", en: "Needed only where Orbit doesn't find an installed program." },
+  what: { zh: "指定 Agent 程序的完整路径，仅在 Orbit 找不到已安装的程序时需要填写。", en: "Gives the full path of agent programs. It is needed only where Orbit doesn't find an installed program." },
   words: [
     { zh: "Claude Codex Pi 路径 外部 Agent 命令行", en: "claude codex pi path outside agent command line" },
     { zh: "找不到 Claude Code 找不到 Codex", en: "claude code not found codex not found" },
@@ -446,11 +453,12 @@ export const startPart = operation({
   id: "agent.start-part",
   feature: "agent.swarm",
   does: "write",
+  silent: true,
   agent: "may",
-  name: { zh: "分出 Swarm 子任务", en: "Start a swarm part" },
+  name: { zh: "分出 Swarm 子任务", en: "Start a Swarm subtask" },
   what: {
     zh: "从本人正在运行的请求里分出一个子任务交给自己的另一个 Agent，最多 2 层、同时 4 个、总共 12 个。",
-    en: "Hands one part of an active own-person request to another of your own agents, within 2 levels, 4 at once and 12 in all.",
+    en: "Hands one subtask from your own active request to another of your own agents, with at most 2 levels, 4 running at once and 12 in total.",
   },
   input: shape({
     root: key("request", { zh: "顶层请求", en: "Root request" }),
@@ -458,6 +466,7 @@ export const startPart = operation({
     agent: text(40, { zh: "交给哪个 Agent", en: "Which agent takes this part" }),
     title: text(200, { zh: "这一步做什么", en: "Short description of this part" }),
     prompt: text(60_000, { zh: "给子任务的指令", en: "Prompt for this part" }),
+    name: maybe(text(80, { zh: "子任务的名字；用同一个名字再问一次，得到的是同一个子任务", en: "A name for this part; asking again with the same name gives the same part back" })),
     model: maybe(orNull(text(200))),
     thinking: maybe(orNull(text(80))),
   }),
@@ -470,8 +479,11 @@ export const startPart = operation({
     "at-once-limit": crewRefusals["at-once-limit"],
     "not-running": crewRefusals["not-running"],
     "program-missing": crewRefusals["program-missing"],
+    "not-connected": crewRefusals["not-connected"],
     unbounded: crewRefusals.unbounded,
     "not-trusted": crewRefusals["not-trusted"],
+    model: crewRefusals.model,
+    secret: crewRefusals.secret,
   },
   says: ({ agent, title }, language) =>
     language === "zh" ? `分派子任务给 ${agent}：${title}` : `Assign part to ${agent}: ${title}`,
@@ -486,23 +498,26 @@ export const startPart = operation({
   },
 });
 
-export type Assignment = Omit<Of<typeof startPart.input>, "root" | "parent">;
+export type Assignment = Omit<Of<typeof startPart.input>, "root" | "parent" | "name">;
 export interface Branch {
   start(input: Assignment, key: string): Promise<Of<typeof startPart.output>>;
 }
 export interface Crew extends Branch {
   join(text: string): Promise<string>;
 }
+export interface PartPlace { readonly shared: boolean }
 export interface PartWork extends Branch, Assignment {
   readonly root: RequestKey;
   readonly request: RequestKey;
+  readonly run: RunKey;
   readonly depth: number;
+  readonly place: PartPlace;
   readonly signal: AbortSignal;
   progress(activity: string, cost?: CostRecord): Promise<void>;
 }
 export interface PartWorker {
   readonly owner: string;
-  permits(input: Assignment): boolean;
+  permits(input: Assignment, at: PartPlace): boolean;
   work(part: PartWork): Promise<{ readonly text: string; readonly cost?: CostRecord }>;
 }
 
@@ -512,24 +527,24 @@ export const updatePart = operation({
   does: "write",
   silent: true,
   agent: "may",
-  name: { zh: "更新 Swarm 子任务进度", en: "Update swarm part progress" },
+  name: { zh: "更新 Swarm 子任务进度", en: "Update Swarm subtask progress" },
   what: {
     zh: "只由执行该子任务的运行记录当前活动、费用、结果或结束状态。",
-    en: "Recorded only by the executing run for live activity, cost, result or final state.",
+    en: "Only the run executing this subtask records its live activity, cost, result or final state.",
   },
   input: shape({
     part: key("part"),
     run: maybe(key("run")),
-    state: maybe(one(partStates)),
+    state: maybe(one(states)),
     activity: maybe(text(crewLimits.maxActivity)),
     model: maybe(orNull(text(200))),
     thinking: maybe(orNull(text(80))),
-    why: maybe(orNull(one(partReasons))),
+    why: maybe(orNull(one(reasons))),
     cost: maybe(costRecord),
     result: maybe(text(200_000)),
     endedAt: maybe(moment()),
   }),
-  writes: [writes(swarmParts, { fields: ["run", "state", "activity", "model", "thinking", "why", "cost", "result", "endedAt", "title"] })],
+  writes: [writes(swarmParts, { fields: ["run", "state", "activity", "model", "thinking", "why", "cost", "result", "endedAt", "title", "prompt"] })],
   refuses: { "not-running": crewRefusals["not-running"] },
   example: { input: { part: "part:k7m2q9xd4p", activity: "Reading note" } },
 });
@@ -538,19 +553,20 @@ export const stopPart = operation({
   id: "agent.stop-part",
   feature: "agent.stop",
   does: "write",
+  silent: true,
   agent: "may",
-  name: { zh: "停止 Swarm 子任务", en: "Stop a swarm part" },
+  name: { zh: "停止 Swarm 子任务", en: "Stop a Swarm subtask" },
   what: {
     zh: "停止一个正在运行的子任务及其下级子任务；其余子任务继续。",
-    en: "Stops one active swarm part and its children while other parts continue.",
+    en: "Stops one active Swarm subtask and its child subtasks while other subtasks continue.",
   },
-  input: shape({ part: key("part", { zh: "要停止的子任务", en: "Which part to stop" }) }),
-  writes: [writes(swarmParts, { fields: ["state", "why", "endedAt"] })],
+  input: shape({ part: key("part", { zh: "要停止的子任务", en: "Which subtask to stop" }) }),
+  writes: [writes(swarmParts, { fields: ["state", "why", "endedAt", "prompt"] })],
   refuses: {
     "not-trusted": crewRefusals["not-trusted"],
     "not-running": crewRefusals["not-running"],
   },
-  says: (_, language) => language === "zh" ? "停止一个 Swarm 子任务" : "Stop one swarm part",
+  says: (_, language) => language === "zh" ? "停止一个 Swarm 子任务" : "Stop one Swarm subtask",
   example: { input: { part: "part:k7m2q9xd4p" } },
 });
 
@@ -564,9 +580,9 @@ const partSummary = shape({
   title: text(200),
   model: orNull(text(200)),
   thinking: orNull(text(80)),
-  state: one(partStates),
+  state: one(states),
   activity: text(crewLimits.maxActivity),
-  why: orNull(one(partReasons)),
+  why: orNull(one(reasons)),
   cost: orNull(costRecord),
   startedAt: moment(),
   endedAt: orNull(moment()),
@@ -577,10 +593,10 @@ export const listParts = operation({
   feature: "agent.swarm",
   does: "read",
   agent: "may",
-  name: { zh: "查看 Swarm 子任务", en: "List swarm parts" },
+  name: { zh: "列出 Swarm 子任务", en: "List Swarm subtasks" },
   what: {
     zh: "列出一次请求的所有 Swarm 子任务、当前状态、正在做什么以及不重复计算的费用汇总。",
-    en: "Lists every part of a request with its state, current activity and de-duplicated cost summary.",
+    en: "Lists every Swarm subtask of a request with its state, current activity and deduplicated cost summary.",
   },
   input: shape({ root: key("request", { zh: "顶层请求", en: "Root request" }) }),
   output: shape({

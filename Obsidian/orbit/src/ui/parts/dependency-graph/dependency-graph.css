@@ -28,7 +28,7 @@
   }
 
   .orbit-dependency-graph-ends > span {
-    font-size: var(--orbit-side);
+    font-size: inherit;
     white-space: nowrap;
   }
 
@@ -71,6 +71,7 @@
   .orbit-dependency-graph-change {
     display: inline-block;
     max-inline-size: 100%;
+    padding-block: max(0px, calc((24px - 1.35em) / 2));
     cursor: pointer;
   }
 
@@ -90,6 +91,7 @@
   }
 
   .orbit-dependency-graph-day {
+    flex: none;
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
     font-weight: 400;
@@ -277,7 +279,7 @@
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 5;
+    -webkit-line-clamp: 3;
     overflow-wrap: anywhere;
   }
 
@@ -327,13 +329,17 @@
 
   .orbit-dependency-graph[data-narrow] :is(.orbit-dependency-graph-heading, .orbit-dependency-graph-change) {
     display: flex;
-    align-items: flex-start;
+    align-items: baseline;
     min-inline-size: 0;
     max-inline-size: 100%;
   }
 
+  .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-change > .orbit-icon {
+    align-self: center;
+  }
+
   .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-day {
-    margin: 0.25em 0 0 0.5em;
+    margin-inline-start: 0.5em;
   }
 
   .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-says {
@@ -424,7 +430,7 @@
     }
 
     .orbit-dependency-graph-change {
-      padding-block: 0.375em;
+      padding-block: calc((44px - 1.35em) / 2);
     }
 
     .orbit-dependency-graph-explains .orbit-dependency-graph-name {

@@ -206,7 +206,7 @@ export const wireTaskModule = (context: Context, caller: Speaker) => {
     const picks: readonly Pick[] = reads.map(one => ({ at: one.place, since: one.version, span: one.span ?? null, words: one.words }));
     const payload: Record<string, Json> = { file, reads: JSON.stringify(picks), ...(input.task ? { task: input.task } : {}) };
     if (eye.by.agent) {
-      const offer = toast(ui.here, { key: "task.from-selection", lasting: true, text: words.offer, action: { label: words.offerOpen, onPress: () => ui.open(taskPassagesDialog, payload) } });
+      const offer = toast(ui.here, { key: "task.from-selection", lasting: true, arrives: true, text: words.offer, action: { label: words.offerOpen, onPress: () => ui.open(taskPassagesDialog, payload) } });
       context.defer(offer.close);
       return { shown: "offered" };
     }

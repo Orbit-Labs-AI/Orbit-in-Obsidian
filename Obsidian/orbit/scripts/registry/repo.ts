@@ -161,7 +161,7 @@ function extractRetired(exported: Record<string, unknown>, rel: string, errors: 
       errors.push(`${rel}: retired[${i}] must have a string key`);
       continue;
     }
-    out.push({ old: key, why });
+    out.push({ old: key, why, fromContract: true });
   }
   return out;
 }
@@ -376,6 +376,7 @@ function mappedOriginsIn(
 function checkOldOriginGrowth(
   rootDir: string,
   mapped: ReadonlySet<string>,
+  released: ReadonlySet<string>,
   errors: string[],
 ): void {
   if (!existsSync(join(rootDir, ".git"))) return;
@@ -395,7 +396,7 @@ function checkOldOriginGrowth(
 
   const cache = new Map<string, ReadonlySet<string>>();
   for (const [commit, label] of baselines) {
-    const lost = [...mappedOriginsIn(rootDir, commit, cache)].filter(origin => !mapped.has(origin)).sort();
+    const lost = [...mappedOriginsIn(rootDir, commit, cache)].filter(origin => !mapped.has(origin) && !released.has(origin)).sort();
     if (!lost.length) continue;
     errors.push(`registry/old: ${lost.length} old functions that have a place at ${label} have none here: ${lost.slice(0, 5).join(", ")}${lost.length > 5 ? " ..." : ""}`);
     return;
@@ -652,6 +653,15 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
   const live = options.release ? new Set<OldKey>() : liveScan.live;
   const partial = options.release || options.full ? false : featuresByModule.size < moduleEntries.length;
 
+  const fileCache = new Map<string, string | null>();
+  const readRepoFile = (repoRelPath: string): string | null => {
+    if (fileCache.has(repoRelPath)) return fileCache.get(repoRelPath)!;
+    const abs = join(rootDir, ...repoRelPath.split("/"));
+    const content = existsSync(abs) && statSync(abs).isFile() ? readFileSync(abs, "utf8") : null;
+    fileCache.set(repoRelPath, content);
+    return content;
+  };
+
   const input: RegistryInput = {
     modules,
     words,
@@ -663,10 +673,12 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
     tools,
     tests,
     partial,
+    readFile: readRepoFile,
   };
 
   const mapped = new Set(old.map(o => o.old)), ownedOrigins = [...mapped].filter(key => origins.has(key)).length;
-  checkOldOriginGrowth(rootDir, mapped, errors);
+  const releasedKeys = new Set<OldKey>([...releasedTeam, ...releasedPersonal, ...releasedOrbit]);
+  checkOldOriginGrowth(rootDir, mapped, releasedKeys, errors);
 
   const result = check(input, Boolean(options.release));
   const checkedErrors = roundProof?.errors.length
@@ -708,6 +720,7 @@ export async function loadRepoRegistry(rootDir: string, options: RepoCheckOption
       releasedTeam: releasedTeam.size,
       releasedLive: live.size,
       releasedClaimed: result.claims.size,
+      renamedLivesOn: result.renamedLivesOn.length,
       unclaimedByPlugin: liveScan.unclaimedByPlugin,
       awaitedPersonal: releasedPersonal.size,
       tools: tools.length,

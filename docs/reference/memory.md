@@ -21,7 +21,7 @@ Keeps what is worth knowing about people, projects, times and more, each with it
 
 ## Settings
 
-### Let fitting memories go along (`memory.along`)
+### Memories sent with questions (`memory.along`)
 
 A few memories that fit go along when you ask an agent; below the answer you see which.
 
@@ -37,7 +37,7 @@ A few memories that fit go along when you ask an agent; below the answer you see
 | `true` | Fitting memories go along with a question. |
 | `false` | Questions go out without memories. |
 
-### Let agents remember things (`memory.by-itself`)
+### Automatic memories of agents (`memory.by-itself`)
 
 Agents can privately remember useful details as they answer; you can see and undo each addition below the answer.
 
@@ -53,9 +53,9 @@ Agents can privately remember useful details as they answer; you can see and und
 | `true` | Agents remember by themselves what will matter later. |
 | `false` | Agents remember nothing by themselves. |
 
-### Memories with one question (`memory.most-along`)
+### Most memories per question (`memory.most-along`)
 
-More of them say more, cost more and distract more.
+Sets how many memories may go along with one question. More of them give more context and cost more.
 
 | Property | Value |
 | --- | --- |

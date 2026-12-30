@@ -23,6 +23,10 @@ function collectPath(fields: FileFields, path: string, value: unknown, out: Set<
   else if (type.of) collectPrivateFiles(type.of, value, out);
 }
 
+export function collectChangePrivateFiles(fields: FileFields, change: Change, out: Set<string>): void {
+  for (const [path, value] of Object.entries(change.set)) collectPath(fields, path, value, out);
+}
+
 export function collectRowPrivateFiles(table: Table, row: Row, fields: FileFields, out: Set<string>): void {
   const shown = table.get(row.id) ?? table.deleted(row.id);
   if (shown) for (const [name, type] of fields) collectPrivateFiles(type, (shown as Record<string, unknown>)[name], out);
@@ -63,7 +67,7 @@ export class FileUses {
 
   namedIn(change: Change): boolean {
     const fields = this.#shelf.fileColumns.get(change.in)?.fields, found = new Set<string>();
-    if (fields) for (const [path, value] of Object.entries(change.set)) collectPath(fields, path, value, found);
+    if (fields) collectChangePrivateFiles(fields, change, found);
     return found.size > 0;
   }
   droppedBy(change: Change): boolean {

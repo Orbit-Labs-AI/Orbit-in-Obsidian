@@ -18,7 +18,7 @@ export default implement(logsModule, context => {
         const ui = context.use(screens), open = async () => { await ui.open(logsPage, input); context.emit(stateChanged, null); };
         if (!by.agent) { await open(); return { shown: "here" }; }
         toast(ui.here, {
-          key: "logs.open", text: ["Agent 想给你看看日志与状态", "Your agent wants to show you Logs and state"], action: { label: ["打开", "Open"], onPress: open }, lasting: true,
+          key: "logs.open", text: ["Agent 想给你看看日志与状态", "Your agent wants to show you Logs and state"], action: { label: ["打开", "Open"], onPress: open }, lasting: true, arrives: true,
         });
         return { shown: "offered" };
       },

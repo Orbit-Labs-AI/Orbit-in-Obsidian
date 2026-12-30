@@ -49,6 +49,7 @@ export class Counting implements Here {
   #started = false;
   #incomplete = false;
   #sharing: boolean | undefined;
+  #cutoff: number | undefined;
   vault: Here["vault"] = null;
   history: History;
   reading: HereDays["reading"] = null;
@@ -73,10 +74,11 @@ export class Counting implements Here {
   }
 
   async #syncSharing() {
-    const shared = this.scope.sharing;
-    if (this.#sharing === shared) return;
+    const shared = this.scope.sharing, cutoff = writingConsent(this.#context).after(this.#context.me);
+    if (this.#sharing === shared && this.#cutoff === cutoff) return;
     this.#sharing = shared;
-    if (await this.counter.ask("sharing", { shared, at: this.#context.now() })) this.#notify(null);
+    this.#cutoff = cutoff;
+    if (await this.counter.ask("sharing", { shared, at: this.#context.now(), cutoff })) this.#notify(null);
   }
 
   async #flush(caller: Speaker) {

@@ -177,6 +177,14 @@
     margin-inline-start: 0;
   }
 
+  .orbit-dialog :is(.orbit-thread-head-tools, .orbit-thread-entry-quiet) > .orbit-unfolding-action:last-child {
+    margin-inline-end: calc((var(--orbit-text) * 1.125 - var(--orbit-target)) / 2);
+  }
+
+  .orbit-dialog .orbit-thread-head-tools > .orbit-unfolding-action:last-child:not([data-words="icon"]) {
+    margin-inline-end: max(-10px, (var(--orbit-text) * 1.125 - var(--orbit-target)) / 2);
+  }
+
   .orbit-thread-head-tools,
   .orbit-thread-entry-actions,
   .orbit-thread-reactions {
@@ -226,45 +234,21 @@
     pointer-events: none;
   }
 
-  /* Who says it hangs beside the words, so that all words share one edge. */
-  @container orbit (inline-size >= 440px) {
-    .orbit-thread:not([data-pointed]) .orbit-thread-entry:not([data-author="status"]) {
-      padding-inline-start: 38px;
-    }
-
-    .orbit-thread:not([data-pointed]) .orbit-thread-who > .orbit-person-mark > :is(.orbit-person-mark-seal, .orbit-person-mark-orbit) {
-      position: absolute;
-      inset-block-start: 1px;
-      inset-inline-start: 0;
-      inline-size: 26px;
-      block-size: 26px;
-      margin: 0;
-    }
-
-    .orbit-thread:not([data-pointed]) .orbit-thread-who > .orbit-person-mark > .orbit-person-mark-orbit {
-      padding: 2px;
-    }
-  }
-
   .orbit-thread-entry-head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
+    color: var(--orbit-soft);
     font-size: var(--orbit-side);
   }
 
-  @media (hover: none) {
-    .orbit-thread-entry-head:has(.orbit-thread-entry-actions) {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
+  .orbit-thread-entry-head .orbit-person-mark-name {
+    color: var(--orbit-soft);
+  }
 
+  @media (hover: none) {
     .orbit-thread-entry-head > .orbit-thread-entry-actions {
-      grid-column: 2;
-      grid-row: 1 / 3;
-      align-self: start;
-      flex-wrap: nowrap;
       margin-block: 0;
     }
 
@@ -314,8 +298,7 @@
 
   .orbit-thread-writing {
     color: var(--orbit-ai);
-    font-size: var(--orbit-small);
-    font-weight: 600;
+    font-size: var(--orbit-text);
   }
 
   .orbit-thread-entry-body {

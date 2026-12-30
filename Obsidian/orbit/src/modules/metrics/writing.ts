@@ -57,9 +57,9 @@ function entries(records: Iterable<DayCount>, { me, device, who, here, consent, 
     const cutoff = consent?.after(person) ?? -Infinity;
     if (cutoff === -Infinity) return true;
     if (!Number.isFinite(cutoff)) return false;
-    const cutDay = new Date(cutoff).toISOString().slice(0, 10);
-    if (day < cutDay) return false;
-    if (day > cutDay) return true;
+    const cutDay = new Date(cutoff).toISOString().slice(0, 10) as Day;
+    if (day < addDays(cutDay, -1)) return false;
+    if (day > addDays(cutDay, 1)) return true;
     if (since !== undefined) {
       const time = Date.parse(since);
       return Number.isFinite(time) && time >= cutoff;

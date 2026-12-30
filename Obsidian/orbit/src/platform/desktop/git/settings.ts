@@ -35,6 +35,10 @@ async function config(git: GitProcess, pattern: RegExp, signal?: AbortSignal, gi
   return pairs;
 }
 
+export async function remotes(git: GitProcess, gitDir: string, signal?: AbortSignal): Promise<string[]> {
+  return [...new Set((await config(git, /^remote\..+\.url$/, signal, gitDir)).map(([key]) => key.slice("remote.".length, -".url".length)))];
+}
+
 export async function settings(git: GitProcess, gitDir: string, commonDir: string, signal?: AbortSignal, watch?: Set<string>): Promise<Settings> {
   const keys = /^(user\.(name|email|signingkey)|gpg\.format|core\.(hookspath|autocrlf|excludesfile|ignorecase|filemode|precomposeunicode)|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
   const [userSettings, local, head] = await Promise.all([

@@ -3,13 +3,13 @@ import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { GitError, GitProcess } from "./process.ts";
-import { provePrivateFolder } from "./private.ts";
+import { provePrivateFolder, provePrivateFolderHistory } from "./private.ts";
 import { IndexLock } from "./index-lock.ts";
 import { oid, pathOf } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
 import { ignored, refs, watchRefs } from "./refs.ts";
 import { addWorktree, worktrees } from "./worktrees.ts";
-import { converted, hooksConfigured, settings, type Settings } from "./settings.ts";
+import { converted, hooksConfigured, remotes, settings, type Settings } from "./settings.ts";
 import { GitSigning } from "./signing.ts";
 export type { Settings } from "./settings.ts";
 export { blobId };
@@ -133,7 +133,8 @@ class Repository extends Recorder {
   }
 
   get stats() { return { ...this.#git.stats }; }
-  privateFolderProof(signal: AbortSignal) { return provePrivateFolder(this.#git, signal); }
+  privateFolderProof(signal?: AbortSignal) { return provePrivateFolder(this.#git, signal); }
+  privateFolderHistory(signal?: AbortSignal) { return provePrivateFolderHistory(this.#git, signal); }
   get shallow() { return this.#git.shallow; }
 
   async head(signal?: AbortSignal) {
@@ -153,6 +154,8 @@ class Repository extends Recorder {
   refs(signal?: AbortSignal) { return refs(this.#git, signal); }
 
   settings(signal?: AbortSignal, watch?: Set<string>) { return settings(this.#git, this.#gitDir, this.#commonDir, signal, watch); }
+
+  remotes(signal?: AbortSignal) { return remotes(this.#git, this.#gitDir, signal); }
 
   converted(paths: readonly string[], signal?: AbortSignal, source?: string, endings?: Set<string>) {
     return converted(this.#git, paths, signal, source && oid(source, this.objectFormat), endings);

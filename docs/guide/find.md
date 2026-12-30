@@ -2,14 +2,11 @@
 
 English | [简体中文](find.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 You remember discussing the ferry fare last week. Was it in a note, a task or a comment? Start with the words you remember, then narrow the search by date.
 
 ## Search while you type
 
-Choose the magnifier on the left. On a phone, open the left drawer and tap the magnifier. If it opens Obsidian’s own search, choose **Open search** in the command palette or turn on **Use Orbit for the magnifier** in Orbit’s settings.
+Choose the magnifier on the left. On a phone, open the left drawer and tap the magnifier. If it opens Obsidian’s own search, choose **Open search** in the command palette or turn on **Orbit search in the magnifier** in Orbit’s settings.
 
 Type `ferry fare`. Orbit looks for both words and updates the results as you type. It checks note names, headings, paragraphs and table rows, as well as tasks, comments, projects and decisions you can read. For an exact phrase, type `"ferry fare"`.
 
@@ -20,6 +17,8 @@ Try another name you gave the note. For a Chinese name, you can also type pinyin
 Open **Filter and sort**. Under **Changed**, choose the period when you last edited the note. You can also choose a **Kind**, enter a **Folder or file** or turn on **Match case**. Choose **Apply**. Remove any one filter beside the search field to widen the search without retyping.
 
 By default, name matches come before headings, then body text. If you remember editing the fare today, set **Sort** to **Last changed first**. To start in one folder, choose **Search in this folder** from its menu.
+
+To find notes that use other words but are bound to what was found, set **Go on from the finds** to one or two steps. The notes reached stand behind the others and say how they were reached, such as “Linked from Ferry”.
 
 You can also type conditions into the search field:
 

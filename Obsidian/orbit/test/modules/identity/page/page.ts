@@ -2,7 +2,7 @@ import {
   confirmDevice, createMember, identityModule, identityReads, identitySeed, join, linkRecords, listDevices, removeDevice, renewDevice, thisDevice, trustDevice, updateAgent, updateMember,
 } from "../../../../src/contracts/identity.ts";
 import { offer, Orbit, views, type Disk, type Draw, type Operation } from "../../../../src/kernel/index.ts";
-import { device, person, type ThisDevice } from "../../../../src/platform/host/device.ts";
+import { device, logKeys, person, type ThisDevice } from "../../../../src/platform/host/device.ts";
 import { projection } from "../../../../src/platform/host/storage.ts";
 import { screens, state, type Host } from "../../../../src/ui/index.ts";
 import { retry } from "../../../../src/ui/shell/absence.ts";
@@ -42,9 +42,9 @@ class Dev {
   async open(renewOnCopy = false): Promise<this> {
     this.key = await device(this.secrets) as ThisDevice;
     const opened = this.key.key;
-    const { id } = await person(this.secrets, undefined, this.language);
+    const { id } = await person(this.secrets, undefined, this.language), keys = logKeys(this.key, id);
     this.orbit = await Orbit.open({
-      disk: this.vault.disk, local: this.local.disk, device: renewOnCopy ? this.key : { id: this.key.id },
+      disk: this.vault.disk, local: this.local.disk, device: renewOnCopy ? this.key : { id: this.key.id }, ...(keys && { keys }),
       clock: { now: () => Date.now(), wait: (ms, signal) => new Promise(done => { const timer = setTimeout(done, ms); signal.addEventListener("abort", () => { clearTimeout(timer); done(); }, { once: true }); }), woke() {}, frame: () => new Promise(done => requestAnimationFrame(() => done())), idle: () => new Promise(done => setTimeout(done, 0)) },
       random: length => Array.from(crypto.getRandomValues(new Uint8Array(length)), one => "abcdefghijklmnopqrstuvwxyz0123456789"[one % 36]).join(""),
       hash: async text => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), one => one.toString(16).padStart(2, "0")).join(""),

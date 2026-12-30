@@ -2346,7 +2346,7 @@
             "message.for-agents",
             "message.outcome"
           ],
-          "says": "A message starts no agent; a request does."
+          "says": "Only an agent you explicitly pick and send starts; who reads and who is called stay separate."
         },
         {
           "id": "back",
@@ -2671,7 +2671,8 @@
           "owns": [
             "search.filters",
             "search.operators",
-            "search.order"
+            "search.order",
+            "search.hops"
           ]
         },
         {
@@ -4424,6 +4425,15 @@
         "index"
       ],
       "sections": [
+        {
+          "id": "team-setup",
+          "en": "Start team setup",
+          "zh": "开始团队设置",
+          "for": "maintainer",
+          "from": [],
+          "owns": [],
+          "says": "Who starts a team that has no roster yet, and what makes Orbit refuse it."
+        },
         {
           "id": "way",
           "en": "Choose how the vault is shared",

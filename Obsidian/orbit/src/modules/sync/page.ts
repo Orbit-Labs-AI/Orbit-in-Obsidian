@@ -2,10 +2,10 @@ import { askToEdit, clearCrossings, listCrossings } from "../../contracts/access
 import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
-import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, syncChanged, takeHeld, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
+import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncCompareHeld, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, syncChanged, takeHeld, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Draw, type Of } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, counted, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, menu, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
+  ActionRow, AlertBar, asWritten, Button, counted, Diff, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, menu, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
 } from "../../ui/index.ts";
 import { backupSection } from "./backup.ts";
 import { follow } from "./follow.ts";
@@ -13,8 +13,13 @@ import { calm, said, stillHere, together, troubled, turns, type Said, type Statu
 import { steps, type Step } from "./ways-out.ts";
 
 type Held = Of<typeof syncHeld.output>;
+type Compared = Of<typeof syncCompareHeld.output>;
 type Waiting = Of<typeof guardStatus.output>["waiting"][number];
 type Rows = readonly HeldBack[];
+const incomingActionLabels: Readonly<Record<HeldAction, Words>> = {
+  send: ["退回修改", "Take it back"],
+  take: ["采用到达版本", "Keep it"],
+};
 const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["操作没有完成，请重试。", "Could not complete that action. Try again."];
 const title: Words = ["同步", "Sync"];
 const settings: Words = ["同步设置", "Sync settings"];
@@ -70,7 +75,10 @@ export const page: Draw = (screen, stay) => {
     const choose = ({ path, version }: HeldBack, action: HeldAction) => attempt(async () => {
       const { out: { accepted } } = await stay.call(syncChoose, { path, version, action });
       if (!accepted) told.value = ["文件刚刚有变化，请重新查看后再选择。", "The file has just changed. Look at it again, then choose."];
-      else if (action === "take") toast(surface.ground, { key: "sync.taken", text: fill(["“{path}”已采用另一个版本。这里原来的内容会在这台设备上保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) });
+      else {
+        if (compared.peek()?.path === path) compared.value = null;
+        if (action === "take") toast(surface.ground, { key: "sync.taken", text: fill(["“{path}”已采用另一个版本。这里原来的内容会在这台设备上保留 30 天。", "“{path}” now has the other version. What was here is kept on this device for 30 days."], { path }) });
+      }
       again();
     });
     const decide = ({ batch }: Waiting, action: "confirm" | "restore") => attempt(({ event }) => {
@@ -88,6 +96,12 @@ export const page: Draw = (screen, stay) => {
       told.value = fill(["已提出或仍在等待的申请：{n}", "Requests sent or already open: {n}"], { n: out.tasks.length + out.open.length });
     });
     const confirmed = state("");
+    const compared = state<Compared | null>(null);
+    const compare = (path: string) => attempt(async () => {
+      if (compared.peek()?.path === path) { compared.value = null; return; }
+      const { out } = await stay.call(syncCompareHeld, { path });
+      compared.value = out;
+    });
     const canAsk = stay.workspace.kind === "team";
     /** One batch is one question: what has happened and why it waits, two answers, and the files behind a word. */
     const question = (one: Waiting) => {
@@ -122,14 +136,43 @@ export const page: Draw = (screen, stay) => {
       ];
     };
 
+    const incomingFacts = (row: HeldBack): Words => {
+      const info = row.incoming;
+      if (!info) return pair(row.says);
+      const author = pair(info.authorName);
+      const rule = info.rule ? asWritten(info.rule) : ["编辑规则", "edit rule"] as Words;
+      const move = info.from ? fill(["自“{from}”移入", "moved from “{from}”"], { from: asWritten(info.from) }) : null;
+      return move
+        ? fill(["{author} · {move} · 规则：{rule} · {commit}", "{author} · {move} · rule: {rule} · {commit}"], { author, move, rule, commit: asWritten(info.commit.slice(0, 10)) })
+        : fill(["{author} · 规则：{rule} · {commit}", "{author} · rule: {rule} · {commit}"], { author, rule, commit: asWritten(info.commit.slice(0, 10)) });
+    };
     const rowsOf = (label: Words, place: string, rows: Rows): Child => list({
       label, place: "sync.held." + place, rows, id: ({ path }) => path, name: ({ path }) => path, empty: null, facts: [],
-      more: row => !row.actions.length ? pair(row.says) : [
-        sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side"),
-        h(ActionRow, { label: asWritten(row.path) },
-          row.why === "rights" && canAsk && h(Button, { label: ["申请修改", "Ask to edit"], onPress: ask([row]) }),
-          row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))),
-      ],
+      more: row => {
+        if (row.why === "incoming-rights") {
+          const showing = compared.value?.path === row.path ? compared.value : null;
+          return [
+            sentence(["{meta}", "{meta}"], { meta: incomingFacts(row) }, "side"),
+            sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side"),
+            h(ActionRow, { label: asWritten(row.path) },
+              h(Button, { key: "compare", label: showing ? ["收起对比", "Hide comparison"] : ["对比", "Compare"], onPress: compare(row.path) }),
+              row.actions.map(action => h(Button, { key: action, label: incomingActionLabels[action], tone: action === "send" ? "main" : "quiet", onPress: choose(row, action) }))),
+            showing && (showing.binary
+              ? sentence(["二进制文件无法逐行对比。", "Binary files cannot be compared line by line."], {}, "side")
+              : h(Diff, {
+                before: showing.local ?? "",
+                after: showing.incoming ?? "",
+                names: { before: ["本地保留版本", "Kept here"], after: ["到达版本", "Arriving"] },
+              })),
+          ];
+        }
+        return !row.actions.length ? pair(row.says) : [
+          sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side"),
+          h(ActionRow, { label: asWritten(row.path) },
+            row.why === "rights" && canAsk && h(Button, { label: ["申请修改", "Ask to edit"], onPress: ask([row]) }),
+            row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))),
+        ];
+      },
     });
     const pages = (total: number, shown: number) => (offset.value > 0 || offset.value + shown < total) && h(ActionRow, { label: ["翻页", "Pages"] },
       offset.value > 0 && h(Button, { label: ["上一页", "Previous page"], onPress: () => turn(Math.max(0, offset.peek() - heldPage)) }),
@@ -242,7 +285,7 @@ export const page: Draw = (screen, stay) => {
         draw: () => {
           const rows = checks.value;
           return [list({ label: pair(listCrossings.name), place: "access.crossings.rows", rows,
-            id: row => row.crossing, name: row => row.path, more: row => asWritten([row.person, row.rule, row.commit.slice(0, 10)].join(" · ")), facts: [], empty: null }),
+            id: row => row.crossing, name: row => row.path, more: row => fill(["{who} · {rest}", "{who} · {rest}"], { who: row.person ? asWritten(row.person) : ["未知作者", "Unknown author"], rest: asWritten([row.rule, row.commit.slice(0, 10)].join(" · ")) }), facts: [], empty: null }),
             h(Button, { label: pair(clearCrossings.name), onPress: attempt(async ({ event }) => {
               const press = screen.pressed(event);
               await stay.call(clearCrossings, { seen: rows.map(row => row.crossing) }, { expect: rows.map(row => row.revision), ...press && { press } });

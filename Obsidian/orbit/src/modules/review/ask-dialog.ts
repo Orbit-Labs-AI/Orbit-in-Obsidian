@@ -452,7 +452,7 @@ export function openAskOperation(
       const ui: Screens = context.use(screens);
       const open = () => ui.open(askDialog, input);
       if (eye.by.agent) {
-        toast(ui.here, { key: "review.open-new", text: WORDS.agentOffer, action: { label: WORDS.open, onPress: open }, lasting: true });
+        toast(ui.here, { key: "review.open-new", text: WORDS.agentOffer, action: { label: WORDS.open, onPress: open }, lasting: true, arrives: true });
         return { shown: "offered" };
       }
       await open();

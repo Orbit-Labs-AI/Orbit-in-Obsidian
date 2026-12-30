@@ -95,7 +95,7 @@ export function effects(look: Look, changes: readonly Change[], actor: Actor, vi
     if (Object.hasOwn(set, "$gone")) return may({ ...base, ...current, is: set.$gone ? "delete" : "restore" }, actor);
     const after = values(of, set, current.before);
     for (const [field, next] of Object.entries(after)) {
-      const allowed = may({ ...base, ...current, after, batch: changes, peers: peersFor(of), is: "change", field, old: current.before[field], new: next }, actor);
+      const allowed = may({ ...base, ...current, after, batch: changes, get peers() { return peersFor(of); }, is: "change", field, old: current.before[field], new: next }, actor);
       if (allowed?.yes !== true) return allowed;
     }
     return { yes: true };

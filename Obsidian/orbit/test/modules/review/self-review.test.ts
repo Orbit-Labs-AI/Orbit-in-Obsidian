@@ -4,7 +4,7 @@ import type { Actor as AccessActor, RecordChange } from "../../../src/contracts/
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { privateFolder } from "../../../src/contracts/guard.ts";
 import {
-  approveReview, checkReview, evaluateReview, oldReviewWriter, reopenReview, reviews, reviseReview, sendBackReview, submitReview, updateReview, versionOf,
+  approveReview, checkReview, evaluateReview, oldReviewWriter, reopenReview, reviews, reviseReview, sendBackReview, submitReview, updateReview, versionOf, withdrawReview,
   type Review, type ReviewDecision, type ReviewRequest, type ReviewTeam,
 } from "../../../src/contracts/review.ts";
 import { undo, updateSettings, type Day, type Orbit, type Stamp } from "../../../src/kernel/index.ts";
@@ -145,6 +145,76 @@ test("a non-maintainer reviewer can reopen by naming another member", { tags: ["
   const r2 = await check(a.orbit, "bob");
   assert.deepEqual(r2.turn, ["carol"]);
   assert.equal(r2.can.includes("approve"), false);
+});
+
+test("reopening or resubmitting names the old asker in team mode while the record rule blocks the new asker self-adding", { tags: ["review.request", "review.approve"] }, async t => {
+  const { world, a, as, check } = await reviewCrew(t, 508);
+  const { version } = (await world.finish(a.orbit.me.call(submitReview, { path: sharedPath, people: ["bob"] }))).out;
+  await world.finish(as(a.orbit, "bob").call(approveReview, { path: sharedPath, version }, { press: a.orbit.press() }));
+  assert.equal((await check(a.orbit)).state, "approved");
+
+  await world.finish(as(a.orbit, "bob").call(reopenReview, { path: sharedPath, people: ["alice"] }, { press: a.orbit.press() }));
+  const reopened = await check(a.orbit, "bob");
+  assert.equal(reopened.state, "waiting");
+  assert.deepEqual(reopened.turn, ["alice"]);
+  assert.equal(reopened.askedBy?.person, "bob");
+
+  await world.finish(as(a.orbit, "bob").call(withdrawReview, { path: sharedPath }, { press: a.orbit.press() }));
+  assert.equal((await check(a.orbit)).state, "withdrawn");
+  await world.finish(as(a.orbit, "bob").call(submitReview, { path: sharedPath, people: ["alice"] }, { press: a.orbit.press() }));
+  const fresh = await check(a.orbit, "bob");
+  assert.equal(fresh.state, "waiting");
+  assert.deepEqual(fresh.turn, ["alice"]);
+
+  const st = (person: string, act: string): Stamp => ({ act, n: 1, by: { person }, device: person }) as Stamp;
+  const act = (person: string): AccessActor => ({ person, device: "dev", maintains: false, solo: false, now: 1000, restores: false });
+  const aliceAsk: ReviewRequest = { id: "ask-alice", round: 1, kind: "submit", version: "v1", versionAt: 1, note: "", by: "alice", agent: null, at: "2026-12-29T01:00:00.000Z" };
+  const carolDec: ReviewDecision = { id: "dec-carol", round: 1, kind: "approve", version: "v1", versionAt: 1, reason: "", by: "carol", at: "2026-12-29T01:30:00.000Z", supersedes: [] };
+  const reopenBob: ReviewRequest = { id: "reopen-bob", round: 2, kind: "reopen", version: "v1", versionAt: 2, note: "", by: "bob", agent: null, at: "2026-12-29T03:00:00.000Z" };
+  const approvedRow = {
+    review: "review:r1", file: "file:r1", requests: [aliceAsk], decisions: [carolDec], asked: ["carol"], enough: "one", due: null,
+    $: { of: reviews.id, revision: "r1", made: st("alice", "m1"), last: st("carol", "m2"), private: false, open: [] },
+  } as unknown as Review;
+  const reopenChange = {
+    key: approvedRow.review, is: "change", field: "asked", old: ["carol"], new: ["carol", "bob"], before: approvedRow,
+    after: { asked: ["carol", "bob"], requests: [aliceAsk, reopenBob] },
+    batch: [{ in: reviews.id, id: approvedRow.review, set: { [`requests/${reopenBob.id}`]: reopenBob, "asked/bob": "bob" } }],
+    wrote: (field: string, member?: string) => member === reopenBob.id || field === "requests" ? st("bob", "w-rb") : st("carol", "w-c"),
+    other: () => null,
+  } as unknown as RecordChange<typeof reviews>;
+  const selfAdd = mayChangeReview(reopenChange, act("bob"));
+  assert.equal(selfAdd.yes, false);
+  assert.equal(selfAdd.yes ? null : selfAdd.code, "self-review");
+});
+
+test("the record rule merges same-file peer rows even when a tx batch touches only one concurrent row", { tags: ["review.approve", "review.people-decide"] }, () => {
+  const st = (person: string, act: string): Stamp => ({ act, n: 1, by: { person }, device: person }) as Stamp;
+  const aliceReq: ReviewRequest = { id: "req-a", round: 1, kind: "submit", version: "v1", versionAt: 1, note: "", by: "alice", agent: null, at: "2026-12-29T01:00:00.000Z" };
+  const bobReq: ReviewRequest = { id: "req-b", round: 1, kind: "submit", version: "v1", versionAt: 1, note: "", by: "bob", agent: null, at: "2026-12-29T02:00:00.000Z" };
+  const rowA = {
+    review: "review:a", file: "file:shared", requests: [aliceReq], decisions: [], asked: ["bob"], enough: "one", due: null,
+    $: { of: reviews.id, revision: "ra", made: st("alice", "m1"), last: st("alice", "m1"), private: false, open: [] },
+  } as unknown as Review;
+  const rowB = {
+    review: "review:b", file: "file:shared", requests: [bobReq], decisions: [], asked: ["alice"], enough: "one", due: null,
+    $: { of: reviews.id, revision: "rb", made: st("bob", "m2"), last: st("bob", "m2"), private: false, open: [] },
+  } as unknown as Review;
+  const bobDec: ReviewDecision = { id: "dec-bob", round: 1, kind: "approve", version: "v1", versionAt: 1, reason: "", by: "bob", at: "2026-12-29T02:30:00.000Z", supersedes: [] };
+  const peer = (row: Review, owner: string) => ({
+    key: row.review, before: row,
+    wrote: (field: string, member?: string) => field === "decisions" && member === bobDec.id ? st("bob", "wd") : st(owner, "wr-" + row.review),
+  });
+  const change = {
+    key: rowA.review, is: "change", field: "decisions", old: [], new: [bobDec], before: rowA,
+    after: { decisions: [bobDec] },
+    batch: [{ in: reviews.id, id: rowA.review, set: { [`decisions/${bobDec.id}`]: bobDec } }],
+    peers: [peer(rowA, "alice"), peer(rowB, "bob")],
+    wrote: (field: string, member?: string) => field === "decisions" && member === bobDec.id ? st("bob", "wd") : st("alice", "wa"),
+    other: () => null,
+  } as unknown as RecordChange<typeof reviews>;
+  const res = mayChangeReview(change, { person: "bob", device: "dev", maintains: false, solo: false, now: 1000, restores: false });
+  assert.equal(res.yes, false);
+  assert.equal(res.yes ? null : res.code, "self-review");
 });
 
 test("simultaneous cross-request gives non-asker approve and send-back in checkReview.can and ends approved", { tags: ["review.approve", "review.people-decide"] }, async t => {

@@ -7,9 +7,9 @@ Finds things in notes, attachments, tasks and comments. You and your agents use 
 | Property | Value |
 | --- | --- |
 | Module | `search` |
-| Needs | `index` |
+| Needs | [`docmodel`](docmodel.md), `jobs`, [`model`](model.md), [`store`](store.md) |
 | Availability | Can be switched off |
-| Platforms | 15 all, 6 different ([details](platforms.md)) |
+| Platforms | 16 all, 6 different ([details](platforms.md)) |
 
 ## Commands
 
@@ -22,14 +22,14 @@ Finds things in notes, attachments, tasks and comments. You and your agents use 
 
 ### Folders left out of search (`search.closed-folders`)
 
-Neither you nor your agents can search these folders or the files Obsidian excludes.
+Leaves these folders out of every search by you or your agents. Files that Obsidian excludes are left out as well.
 
 | Property | Value |
 | --- | --- |
 | Normal | `[]` |
 | Type and limits | `array<string> (<= 200)` |
 | Who may set it | Person (all devices) |
-| Level | Main |
+| Level | Advanced |
 
 | Value | Sentence |
 | --- | --- |
@@ -39,7 +39,7 @@ Neither you nor your agents can search these folders or the files Obsidian exclu
 
 ### Remember recent searches (`search.keep-recent`)
 
-They stay on this device and can be cleared at any time.
+Keeps recent searches so that you can use them again. They stay on this device and can be cleared at any time.
 
 | Property | Value |
 | --- | --- |
@@ -53,9 +53,9 @@ They stay on this device and can be cleared at any time.
 | `true` | This device remembers recent searches. |
 | `false` | This device doesn't remember recent searches. |
 
-### Use Orbit for the magnifier (`search.replace-magnifier`)
+### Orbit search in the magnifier (`search.replace-magnifier`)
 
-The magnifier also finds tasks and comments; to change the shortcut, find “Open search” in Obsidian’s Hotkeys settings.
+The magnifier opens Orbit's search, which finds tasks and comments besides notes; when off, it opens Obsidian's own. To change the shortcut, find “Open search” in Obsidian’s Hotkeys settings.
 
 | Property | Value |
 | --- | --- |
@@ -92,6 +92,7 @@ Copies links in the person's window. Agents receive only links they may see, wit
 | `matchCase` | `boolean` | No | Tell capitals from small letters |
 | `order` | `enum: fit \| changed \| created \| name` | No | The order; without it the best match first |
 | `reverse` | `boolean` | No | The other way round |
+| `hops` | `integer (0..2)` | No | How many steps to go on from the notes that were found: 0 for none (the same when it is not given), 1 or 2. What is reached shares no word with the question, but is bound to a note that was found: by a link between them, a tag they share, a heading of one that names the other, or by nearness in meaning. At most 30 notes are reached; they stand behind what was found directly and don't count toward limit |
 | `after` | `string (<= 200)` | No | next of the answer before |
 
 #### Answer
@@ -159,6 +160,7 @@ Finds notes, attachments, tasks, comments and more by words, names, properties, 
 | `matchCase` | `boolean` | No | Tell capitals from small letters |
 | `order` | `enum: fit \| changed \| created \| name` | No | The order; without it the best match first |
 | `reverse` | `boolean` | No | The other way round |
+| `hops` | `integer (0..2)` | No | How many steps to go on from the notes that were found: 0 for none (the same when it is not given), 1 or 2. What is reached shares no word with the question, but is bound to a note that was found: by a link between them, a tag they share, a heading of one that names the other, or by nearness in meaning. At most 30 notes are reached; they stand behind what was found directly and don't count toward limit |
 | `limit` | `integer (1..200)` | No | How many notes and items at most, 20 without it |
 | `places` | `integer (1..200)` | No | How many places of each at most, 3 without it |
 | `after` | `string (<= 200)` | No | next of the answer before |
@@ -169,7 +171,7 @@ Finds notes, attachments, tasks, comments and more by words, names, properties, 
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `found` | `array<object> (<= 200)` | Yes | The notes, attachments and items that were found, in order |
+| `found` | `array<object> (<= 230)` | Yes | The notes, attachments and items that were found, in order; at most `limit` were found directly, and what a walk reached stands behind them |
 | `all` | `object` | Yes | — |
 | `looked` | `object` | Yes | — |
 | `complete` | `boolean` | Yes | Everything that may be searched has been looked through; while false, nobody may say that there is nothing |
@@ -293,6 +295,7 @@ Opens the search, with what to look for if it is named. It can open Obsidian's o
 | `matchCase` | `boolean` | No | Tell capitals from small letters |
 | `order` | `enum: fit \| changed \| created \| name` | No | The order; without it the best match first |
 | `reverse` | `boolean` | No | The other way round |
+| `hops` | `integer (0..2)` | No | How many steps to go on from the notes that were found: 0 for none (the same when it is not given), 1 or 2. What is reached shares no word with the question, but is bound to a note that was found: by a link between them, a tag they share, a heading of one that names the other, or by nearness in meaning. At most 30 notes are reached; they stand behind what was found directly and don't count toward limit |
 | `with` | `enum: orbit \| obsidian` | No | Which one; without it Orbit's |
 
 #### Answer

@@ -1,5 +1,6 @@
 import type { Daily, DeviceDay, DeviceReading, Inventory, Observation, PastDay } from "../../contracts/metrics.ts";
 import type { Day } from "../../kernel/index.ts";
+import { addDays } from "../../shared/day.ts";
 import { changeOf, linesOf, wordsIn } from "../../shared/writing/change.ts";
 import { termsOfDay } from "../../shared/writing/terms.ts";
 import { agentNote, edited, writer, type Detail } from "./words.ts";
@@ -9,7 +10,7 @@ interface Baseline { bytes: number; changed: number; words: number; agent: boole
 interface Vault {
   ready: boolean; notes: number; words: number; mark: number;
   began?: { day: Day; apart: boolean; at: string };
-  sharing?: boolean; resumeAt?: number;
+  sharing?: boolean; resumeAt?: number; cutoff?: number;
 }
 interface Tally {
   day: Day;
@@ -62,27 +63,45 @@ export class Live {
     let tally = batch.get(key) as Tally | undefined;
     if (!tally) {
       tally = structuredClone(await this.#store.get<Tally>(key) ?? empty(day, apart));
-      if (!apart && vault.resumeAt !== undefined) tally.since ??= new Date(vault.resumeAt).toISOString();
-      else if (vault.began?.day === day && vault.began.apart === apart) tally.since ??= vault.began.at;
+      if (!apart && vault.resumeAt !== undefined) {
+        const base = vault.cutoff !== undefined && Number.isFinite(vault.cutoff) ? vault.cutoff : vault.resumeAt;
+        if (day <= addDays(new Date(base).toISOString().slice(0, 10) as Day, 1)) tally.since ??= new Date(vault.resumeAt).toISOString();
+        else if (vault.began?.day === day && vault.began.apart === apart) tally.since ??= vault.began.at;
+      } else if (vault.began?.day === day && vault.began.apart === apart) tally.since ??= vault.began.at;
       batch.set(key, tally);
       batch.set("dirty/" + id, ++vault.mark);
     }
     return tally;
   }
 
-  async sharing(shared: boolean, at: number) {
+  async sharing(shared: boolean, at: number, cutoff?: number) {
     const vault = await this.#vault();
-    if (vault.sharing === shared) return false;
-    const wasOn = vault.sharing !== false, batch: Batch = new Map([["vault", vault]]);
+    const finiteCut = cutoff !== undefined && Number.isFinite(cutoff) ? cutoff : undefined;
+    const cutoffAdvanced = finiteCut !== undefined && (vault.cutoff === undefined || !Number.isFinite(vault.cutoff) || finiteCut > vault.cutoff);
+    if (vault.sharing === shared && !cutoffAdvanced) return false;
+    const batch: Batch = new Map([["vault", vault]]);
     vault.sharing = shared;
+    if (cutoff !== undefined) vault.cutoff = cutoff;
     if (shared) {
-      if (!wasOn) vault.resumeAt = at;
+      const resume = cutoff === undefined ? at : finiteCut, base = vault.cutoff !== undefined && Number.isFinite(vault.cutoff) ? vault.cutoff : resume;
+      if (resume === undefined) delete vault.resumeAt;
+      else vault.resumeAt = resume;
+      const through = base !== undefined ? addDays(new Date(base).toISOString().slice(0, 10) as Day, 1) : undefined;
+      const moved = await this.#privatize(vault, batch, through);
       await this.#store.write(batch);
-      return false;
+      return moved;
     }
     delete vault.resumeAt;
+    await this.#privatize(vault, batch);
+    await this.#store.write(batch);
+    return true;
+  }
+
+  async #privatize(vault: Vault, batch: Batch, throughDay?: string): Promise<boolean> {
+    let moved = false;
     for (const [key, tally] of await this.#store.range<Tally>("day/")) {
-      if (!key.endsWith("/s")) continue;
+      if (!key.endsWith("/s") || (throughDay !== undefined && tally.day > throughDay)) continue;
+      moved = true;
       const id = key.slice(4), pid = bucket(tally.day, true), pkey = "day/" + pid;
       const priorP = batch.get(pkey) as Tally | undefined ?? await this.#store.get<Tally>(pkey);
       const sum = (a?: number, b?: number) => (a ?? 0) + (b ?? 0) || undefined;
@@ -107,8 +126,7 @@ export class Live {
         batch.set(dkey, undefined);
       }
     }
-    await this.#store.write(batch);
-    return true;
+    return moved;
   }
 
   async begin(day: Day, at: string, apart: boolean) {

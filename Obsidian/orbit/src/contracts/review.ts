@@ -116,7 +116,7 @@ export const reviewDecision = shape({
 export type ReviewDecision = Of<typeof reviewDecision>;
 
 export const reviews = collection({
-  id: "review.reviews", feature: "review.flow", name: { zh: "审阅记录", en: "Reviews" },
+  id: "review.reviews", feature: "review.flow", name: { zh: "审阅记录", en: "Reviews" }, proven: true,
   key: { review }, shownAs: "file", oldRights: { asked: "remove", enough: [] },
   fields: {
     file: maybe(fileKey),

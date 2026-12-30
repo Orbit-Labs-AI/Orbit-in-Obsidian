@@ -173,7 +173,7 @@ await walk(session, hand, "export-dialog", ready, [
     });
     assert.ok(light > 0.8, `the Word diagram stays on light paper in dark mode: ${light}`);
     assert.ok(greenFill > 0.05, `the right-hand :::ok node keeps its light green fill in Word: ${greenFill}`);
-    await hand.press("close", "取消");
+    await hand.press("close", "关闭");
     await gone();
   }],
   ["on a phone without printing, Word saves in the vault", async () => {

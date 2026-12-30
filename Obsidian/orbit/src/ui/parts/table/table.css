@@ -154,7 +154,7 @@
 
   .orbit-table-path {
     position: absolute;
-    inset-inline: calc(-1 * var(--orbit-gutter)) 0;
+    inset-inline: 0;
     z-index: 4;
   }
 
@@ -180,6 +180,22 @@
     inline-size: fit-content;
     max-inline-size: 100%;
     padding: 16px 0 16px var(--orbit-gutter);
+  }
+
+  /* The box to choose hangs in the margin, as in a list: the rows keep the edge of the page without a column of their own. */
+  @media (hover: hover) {
+    @container orbit (inline-size >= 860px) {
+      .orbit-table-dense[data-picks] {
+        --orbit-pick: 0px;
+      }
+
+      .orbit-table-dense[data-picks] .orbit-stem-pick {
+        inset-inline-start: calc(var(--orbit-gutter) - 32px);
+        inline-size: 14px;
+        block-size: 14px;
+        inset-block-start: calc(var(--orbit-stem) + (var(--orbit-lead) - 14px) / 2);
+      }
+    }
   }
 
   @media (hover: none) {

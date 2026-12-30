@@ -2,69 +2,124 @@
 
 English | [简体中文](troubleshooting.zh-CN.md)
 
-Each section below starts with what you see in Obsidian or Orbit, followed by the check and fix. For settings questions, you can also open Find in settings (<kbd>Cmd</kbd>+<kbd>P</kbd> on macOS, <kbd>Ctrl</kbd>+<kbd>P</kbd> on Windows and Linux) and describe the problem in your own words (`config.complaints`).
+Find the symptom you see below, read its cause, and take the safe steps in order. Throughout this page, two rules protect your data: never edit or delete `Orbit-Ob/` by hand, and never test repairs on a personal or shared production vault instead of a disposable test copy.
 
-## Orbit does not appear in Community plugins
+For a problem you cannot resolve here, jump to [Reporting a problem](#reporting-a-problem) to copy a redacted device log.
 
-- Check the folder depth: confirm `<vault>/.obsidian/plugins/orbit/manifest.json` exists directly inside `orbit/`, not inside an extra nested folder such as `orbit/orbit/`.
-- Make sure the `orbit` folder contains `main.js`, `manifest.json`, and `styles.css`. Compare their SHA-256 checksums with the values for your download. See [Install Orbit in Obsidian](install.md#what-you-need).
-- Show hidden folders: on macOS Finder press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd>; on Windows File Explorer turn on View → Show → Hidden items; on Linux press <kbd>Ctrl</kbd>+<kbd>H</kbd>.
-- Reload the list: click the circular reload button beside Installed plugins in Settings → Community plugins, and make sure Restricted mode is off.
+## Orbit does not appear under Community plugins, or enabling it fails
 
-## Orbit stays disabled or shows no commands
+1. Check the folder layout. Files `main.js`, `manifest.json`, and `styles.css` must sit directly in `<vault>/.obsidian/plugins/orbit/`. If the archive was extracted with an extra top folder, `main.js` lies in a second `orbit` folder inside the first: move the contents of the inner folder up, so that only one `orbit` level remains under `plugins/`.
+2. Check Obsidian's version. Orbit requires `1.15.0` or newer (`Obsidian/orbit/manifest.json`). Open Obsidian's **About** settings to read your version, and update Obsidian first if it is older.
+3. Fully quit Obsidian after copying plugin files and reopen the vault. In **Settings** → Community plugins, leave Restricted mode off and press the reload icon beside installed plugins.
+4. On macOS press `Cmd+Shift+.` in Finder (or enable hidden items on Windows and press `Ctrl+H` on Linux) so the dot-folder `.obsidian` is visible. If you used the installer, confirm you pointed it at the vault root that contains `.obsidian/`, not a parent folder.
 
-- Legacy plugins are enabled: if any recognized legacy plugin (such as `orbit-board`, `orbit-sync`, or `orbit-personal`) is enabled in `.obsidian/community-plugins.json`, `orbit` deliberately stays asleep without starting views, commands, or writers. See [Update and migrate](update.md#moving-from-earlier-multi-plugin-setups).
-- Obsidian version is too old: Orbit requires Obsidian `1.15.0` or newer.
+## Orbit is asleep ("Orbit is asleep. Check the switch") or a feature has no commands
 
-## A dialog asks whether to reuse a previous device
+- Another Orbit plugin is still active. While any legacy Orbit plugin is enabled or running in `community-plugins.json` or the running plugin list, Orbit refuses to run its views and writers. Click **Orbit is asleep. Check the switch** in the desktop status bar (or open **Review legacy plugins** from the command palette, or open the persistent notice on a phone) to see which plugin is blocking. Following the legacy switch flow disables the old plugins with a backup; if you want to keep using the old build instead, leave Orbit asleep. The Obsidian Git plugin (`obsidian-git`) by itself does not put Orbit to sleep, though you must not run two automatic two-way Git sync engines on the same repository at once.
+- The feature is switched off in Features. Open Orbit settings and go to **Features**. If a feature you want depends on a feature that is off, turn the required feature back on first; Orbit names features that stopped together and offers **Undo** in the notice. Only a person can switch protected features on or off. Remember that switching a feature off also removes its ribbon icon, status bar entry, and views on this device, without deleting its records.
+- A narrow or phone screen folds controls. On a phone there is no status bar and no default right sidebar tabs added by Orbit. Open Orbit views from the page title menu or Obsidian's left ribbon/drawer, and look under **More** for actions that do not fit on one row.
 
-- If you copied or moved a test vault, Orbit may ask Use previous device and briefly block a new task dialog.
-- On a fresh test vault, answer the prompt once or stop if you are testing on a mobile device that should not claim another device's identity. Once answered, the prompt does not reappear.
+## Switching from legacy plugins is blocked, or import needs review
 
-## Asking `@AlphainO` fails or shows a vague message
+1. In **Switch Orbit plugins**, open **Details**. It lists **Legacy edition**, **Settings and drafts**, sync channels, and the specific preflight blocker.
+2. Plugin list is not local. In Obsidian's Sync settings, turn off "Active community plugin list" and check "Installed community plugins" so each computer keeps its own enabled plugin list. Keep the plugin folder installed until the switch succeeds.
+3. Unsaved work or active sync. Save or close open editors with unsaved changes, let ongoing sync finish, and pause any conflicting third-party sync automation before pressing **Switch and reload**.
+4. Earliest legacy store is refused. Preflight refuses earliest legacy markers such as `orbit-service`, `orbit-core-service`, `Orbit/store-v1.json`, and `.orbit-personal-v1`. Do not bypass the refusal by renaming files by hand. Keep using those old plugins in an isolated backup, or take a complete backup to a maintainer to plan an intermediate step.
+5. Import pauses or reports items needing review. Press **Stop import** at any time to pause safely, and use **Reviewed, leave unchanged** only after opening the path and line under **Needs review** to verify a quarantined or conflicting item. Re-running **Import records** skips duplicates, keeps both versions on a conflict, and never overwrites a newer local draft with an old one.
+6. Imported items show the wrong person or an older identity. Run **Open identity and devices** from the command palette. Use **I wrote that** or **Not me** for earlier placeholder authors, and under **Advanced** use the Personal-version or pre-reset sections to **Take it back**. These choices only change the displayed byline and grant no permissions; earlier approvals still do not approve text written after that approval.
 
-- For a hosted model, open Settings → Orbit in Obsidian → Agents and check the account and key. **Check again** cannot show the remaining balance. Check your balance with the provider.
-- If you use your own model server, check the address and whether it requires a key. Choose a model and [review who receives your text](guide/models.md) before sending.
-- Check the monthly estimated cost limit for hosted models. Requests that could exceed it are blocked before sending.
+## A dialog asks about a previous device, or agents say "Paused for other devices"
 
-## Replacing note text with an AlphainO answer asks to compare first
+1. Open **Open identity and devices** (command palette on desktop or phone, status bar prompt on a computer, or **Identity and devices** under Orbit settings).
+2. Compare the comparison code shown under **My devices** on both physical machines. On your own waiting device press **It’s mine**; for another person's device press **Confirm as their device** only if they are sitting with you or have given you the matching code over a channel you trust; otherwise press **Not mine**. Until a device is confirmed, its notes and records are still written and kept, but its requests to agents wait.
+3. To let a confirmed device ask an agent listed under **Agents here**, press **Allow requests** on that agent's row. **Stop answering** pauses it without deleting records. A device can ask an agent on another device only when both sides have confirmed each other and the target agent allows requests.
+4. If this device shows **Paused for other devices** because it was removed elsewhere or restored from an older backup, press **Confirm this device** only after checking that it is genuinely your current machine. Devices already marked **Removed** stay removed until you intentionally start this device anew under **Advanced** (**Start anew…**, then **Start anew**), which gives this device a new code that peers must confirm again. Orbit also lists peers under **Removed** that still let a removed device in until they sync; if removal matters, open Orbit on that peer and remove the device there too.
+5. If local IndexedDB storage was cleared and Orbit asks who uses this device, you can still read shared records while deciding. Choosing your earlier name links past bylines only; it does not recover private records, keys, or drafts. Never confirm a device whose code you have not compared.
 
-- If the original text changed after you asked AlphainO, Orbit refuses to overwrite it silently.
-- Click Compare and replace (“核对后替换”), review what will be removed and inserted, and confirm Replace current text (“替换现在的文字”). You can also undo an inserted answer without deleting your question.
+## AlphainO cannot answer or stops before sending
 
-## The PDF preview shows US Letter instead of A4
+Open **Settings** → Orbit in Obsidian → **Agents** and read the summary sentence at the top of **Model and accounts**. It states the specific missing condition and puts its action button beside it. Match what you see below:
 
-- Orbit defaults to A4, but a saved paper size may differ. Select A4 in the [export window](guide/export.md) and check the preview.
+- Connect an account / No key in the keychain / The provider refuses this key. Connect an API key for a supported provider, or press **Check again** to re-test network and key storage. Replacing a key stops use of the old key and asks you to read and agree again. On a phone, use **More** beside the account row for key replacement or removal. Keys live in `app.secretStorage`; if the OS or Obsidian key storage is locked or unavailable, unlock it in the OS and retry.
+- Read and decide (consent missing or outdated). Open **Who receives what you ask** (`model.terms`) and press **Agree** after reading destination, model, payer, and price. Consent is separate per use (answering, search embeddings, or ranking). Changing the account key, server address, model, or price invalidates earlier consent and prompts again.
+- Choose a model / Thinking level. Choose a model under **Choose a model** (or the model name in the summary). A thinking level the model does not support is never silently substituted; pick a level offered by that model.
+- Change the limit / refusal `month-limit`. **Monthly cost limit (estimated)** (`model.month-limit`) defaults to 20 estimated US dollars per device per month. Requests that would exceed the estimate stop before leaving. Check **What models used this month** (`model.list-usage`) to see requests still counted at their maximum estimate; set a higher limit, or use a model server of your own, which is not subject to this limit.
+- answer-full / token cap too small. **Maximum tokens per answer** (`model.longest-answer`) defaults to 16,000 tokens including thinking. Reasoning models have a minimum thinking budget above the requested answer cap, and Anthropic thinking budgets must fit inside the total output cap. Raise the cap or set it to `0` (let the model decide). If a model cannot enforce a non-zero cap, Orbit sends nothing until you choose `0` or a supported cap.
+- Own server trouble (`unreachable`, `refused`, or `no-list`). Verify the server address (such as `http://localhost:11434` or an HTTPS `/v1` base URL) and that the server is running and reachable from this machine. Pressing check only requests the model list at `/models`; if it succeeds but answering fails, confirm the exact model ID in the server row matches the name your server serves, and that a key is entered only if the server requires one. Running a local model server requires a computer.
 
-## Notes sync, but tasks or comments do not appear on another device
+## Calling `@Pi` or an agent on another computer fails
 
-- Obsidian Sync (personal vaults only): on both devices open Settings → Sync and turn on Sync all other types. Without it, Orbit's records inside `Orbit-Ob/` do not synchronize.
-- Oversized files: check Settings → Orbit in Obsidian → Sync for files named as oversized or blocked.
-- Conflicts: look for conflict cards in Orbit or conflict copies saved beside binary and canvas files.
-- Git sync: Team spaces require Git on desktop, and Git backup also runs on desktop only. Phones and tablets do not run Git and rely on Obsidian Sync for personal vaults.
+- `@Pi` on a phone or tablet. External Pi, Claude Code, Codex, and other local programs run on a computer, not on mobile. Ask from a confirmed computer of your own, or address your computer's agent through delivery so the computer runs the external program and sends back the result.
+- Pi sign-in missing on the computer. Open **Other agent programs** in Orbit settings, press **Check again**, add a Pi subscription (ChatGPT (Codex), GitHub Copilot, or Google AI Ultra), run the exact profile login command shown in a terminal (tested with Pi 1.12), then press **Check sign-in** in Orbit and read the notice to connect. Selecting a different profile with **Select and check** requires a new agreement. Disconnecting stops Orbit from using Pi but does not log Pi out.
+- Remote agent not listed or not answering. On both computers, open **Identity and devices**, confirm both devices mutually, ensure the target agent is switched on, and press **Allow requests** on its row under **Agents here**. If the other computer was paused from a backup, it must confirm itself there. Check Git or message delivery sync between the two machines with **Show the state of sync**.
 
-## Lower-right notices stack up and cover a dialog title
+## Notes arrive on another device, but tasks, comments, or settings do not
 
-- Dismiss the notices or wait for them to clear before choosing a dialog action.
+This pattern is almost always Obsidian Sync file-type or exclusion configuration.
 
-## Dialogs or buttons are hidden on a phone or tablet
+1. Non-Markdown record files are not carried. Orbit records in `Orbit-Ob/log/` use `.jsonl`. Open **Sync and backup** in Orbit settings and enable Sync all other types when offered (operation `obsidian-sync.enable-other-types`; only a person can run it), or turn it on in Obsidian's native Sync settings. Also enable **Save a separate copy on conflict** (`obsidian-sync.enable-conflict-copies`) so Obsidian Sync saves conflict copies instead of auto-merging structured records.
+2. Excluded folders differ between devices. In Obsidian's native Sync settings on *every* device, check excluded folders for `Orbit-Ob/` (or parent folders) and confirm they are not excluded where you expect sync. Remember that excluding a folder later does not delete copies that already arrived on another device.
+3. Files above the plan size limit. Obsidian Sync Standard skips files larger than 5 MB. Large attachments or large private files may stay on the originating device (Orbit warns when a private file over 5 MB cannot be carried by Standard); check **Files that aren't in step** or Obsidian's sync log for size skips.
+4. A new device started editing before first download finished. Let Obsidian Sync finish its initial download before creating tasks or editing notes on a new device. Compare Obsidian's own sync icon with **Show the state of sync** in Orbit.
+5. Plugin list conflict. Keep `.obsidian/community-plugins.json` out of shared sync so a mobile device with a different enabled-plugin list does not change what desktop Orbit sees. In `.gitignore`, Orbit's managed block already handles `.obsidian/` sharing selectively.
 
-- Close the right sidebar before opening a task. Check [Tested build](release-notes/0.1.0-dev.24.md#verification-status) for mobile device coverage.
+## Git sync is blocked, holding files, or showing a branch conflict
 
-## You cannot edit a posted comment
+Work on a computer with Git installed, and read the reason on **Sync** before choosing a side.
 
-- If you cannot change the original, [reply in the same thread](guide/comment.md) with the correction so that readers can follow the discussion.
+1. Team vault connected to Obsidian Sync. Team spaces require Git; if Obsidian Sync is still connected to that vault, Git sync stays blocked. Disconnect Obsidian Sync in Obsidian's native Sync settings first. In a personal vault, keep Git sync off if Obsidian Sync already carries two-way changes; use **Live backup with Git** instead of two-way Git sync.
+2. Repository prerequisites missing. The vault folder itself must be the root of a Git repository, with Git user name and email set, a remote configured, and the branch pushed once. On the second computer, clone with full history (not shallow) and open the clone as a vault. Never point two plugins at the same repository for automatic two-way commits at the same moment.
+3. "Git converts line endings here". Git for Windows converts line endings by default (`core.autocrlf=true`), and Orbit doesn't share through such a repository, because the bytes on disk differ from those in Git. Clone with `git clone --config core.autocrlf=false URL`. In a folder that is already cloned, close Obsidian and make sure that `git status` lists no modified file. Then run `git config --local core.autocrlf false` and `git checkout -- .`, which writes the files again with the line endings of the repository. Without the second command every note looks changed.
+4. Git-ignored records folder. If a switch or sync message says to remove the Git exclusion for `Orbit-Ob`, open `.gitignore` and remove an ignore rule covering all of `Orbit-Ob`, while keeping the private rule `/Orbit-Ob/private/` intact.
+5. Files listed under "Files that aren't in step". Expand that list on the sync page to read the per-path reason. Expected skips include hidden dot-items, private folder names (`private`, `私有`, `私人`, `Orbit-Ob/private/`, `Orbit/private/`), Git-ignored files, files above 50 MB, and LFS or filter-converted files. Choose what to do per held file with `sync.choose` or the row's action only after reading its reason.
+6. Held edits from folder edit rules. When **Enforce folder edit rules** is on, a restricted note opens read-only. Use **Ask to edit** to create a task for the person in charge. Held edits (including a rename plus replacement held together) stay on your device without being lost and retry Git sync once access is granted. If you prefer the incoming version instead, open **Sync** and choose it; Orbit saves a local copy first and stops if the file changed meanwhile.
+7. Mass deletion held. Git sync pauses deletions in either direction when the number of missing files exceeds **Mass-deletion limit** within 10 minutes (range 0 to 100, lowest applicable limit wins) or when a shared record disappears without proof its acts survive compaction. Review the listed files and choose **Restore the files** or **Confirm the deletion** (or **Use the server's version** and **Send these changes** for bulk reverts). Only a person in the window can confirm the exact reviewed versions; if files change while you read, review again. Note that in the current settings UI, **Mass-deletion limit** saves to your own account across your devices rather than to the team layer.
+8. Paused or diverged branch. Use **Pause sync** (**Pause for an hour** or **Pause until I resume**) to pause temporarily, and **Resume sync** to restart; Orbit reminds you if sync stays paused for more than a day. If your own commits diverged from the server branch, **Keep my branch** leaves them on the current branch, while **Follow again** moves your commits to a backup branch named with prefix `orbit-kept-` and puts the current branch back in step with the server without changing working files.
 
-## Avoid bulk changes to notes in the preview
+## Private content is refused, mixed, or sorting behaves unexpectedly
 
-- Forcing Obsidian to quit while the preview is writing changes to many notes can cause data loss. Do not run bulk reorganizations on important notes.
+- "Private work is not available in this Git team yet", or Git on this computer does not exclude the private folders. Orbit refused to write private records rather than risk syncing them. In a Git team it writes them only when Git ignores `Orbit-Ob/private/` and `Orbit/private/`, tracks neither folder, and has the full history with no commit or reflog entry that touches them. Missing ignore rules need no step from you: Orbit adds them on this computer, in `.git/info/exclude`, when it first writes something private. If it says that it could not add the rules, check whether that file can be changed and whether a rule in `.gitignore`, such as `!Orbit-Ob/private/`, brings the folders back. If private files are already in team Git, a maintainer has to remove them from Git first. If they were committed in the past, exclusion cannot be proven on that repository's history: stop private writes there rather than deleting Git files by hand.
+- "Keep private and shared changes separate". You (or an agent on your behalf) tried to save a private record change together with a shared change, or linked a private path inside a shared record. Save the private change on its own, then make the shared change with no private links or references.
+- An agent says it cannot read a private file. Private files are denied to runs whose answer may be shared. Review and handle private files yourself, or start a genuinely private local run where supported; never move private files into a public folder to work around the refusal.
+- Git-ignored files were moved. In team Git sync, **Sort Git-ignored files** (`guard.private-sort`, on by default on devices) moves stray ignored files to `Orbit-Ob/private/` or your configured additional private folder. Check the record of private moves or look in that private folder under the same relative path to find them. Keys and environment directories should be kept outside any folder you share.
 
-## Store health or capacity warning appears in Maintenance
+## A private file will not attach, or a file will not be replaced ("no room for another 30-day copy")
 
-- Open Settings → Orbit in Obsidian → Maintenance to view `store.state` diagnostics: unreadable quarantined records (`aside`), waiting causal gaps (`missing`), carrier-blocked files (`held`), and active log usage.
-- Active log capacity warns at 75% of the 5 MiB default limit while still letting you close decisions and resolve threads.
-- Do not edit or delete files inside `Orbit-Ob/` by hand.
+- Size limit. Private file attachments have a 20 MB per-file limit (`MAX_PRIVATE_FILE_BYTES` = 20,000,000 bytes); larger files are refused with `too-large`. When carried by Obsidian Sync on a personal plan, files above 5 MB may exceed Standard's per-file limit and stay on this device.
+- Local kept-version capacity full. Before replacing or merging over a file, Orbit stores its previous version locally for 30 days with a 512 MiB and 20,000-version ceiling. When that local store is full or the single previous version exceeds the byte limit, Orbit refuses to replace the file (refusal `full`) and leaves the existing file untouched. Your current file has not been lost. Copy or export the version you need first, free disk space if the refusal also cites device storage space (`ENOSPC` or quota), and avoid repeatedly retrying a merge that Orbit is deliberately holding.
+- Clearing space safely. Do not delete `Orbit-Ob/` or files in local IndexedDB by hand. Use Note history (Versions / note history view) to save any older version you still need elsewhere before changing local state.
+
+## Export problems (PDF, Word, Markdown)
+
+- Obsidian's built-in PDF dialog opens instead of Orbit's. Turn on **Replace built-in PDF export** under **Writing and export** in Orbit settings. Orbit's own **Export…** note menu entry also works regardless.
+- Export stops on a private note, attachment, or uncertain sharing. PDF and Word exports refuse to write if a required note or attachment is private or its sharing state cannot be verified; Orbit re-checks right before saving. For Markdown, inspect **Going along** and **Stays in the vault**; if text from other notes is included, a warning above **Export** names them and offers **Leave them out**. **Copy as Markdown** always leaves embedded notes out.
+- Links to other notes or vault-name warnings appear. Under PDF **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Above **Export**, press **Keep the text only** to drop external note links, or **Preview linked notes** to inspect what would travel. Open **Options** for **Path text** or **Embed linked notes**. Word and Markdown always turn links to notes outside the export into plain text. Running **Export this note as last time** reopens the window instead of saving when last time's links would expose internal addresses outside the vault.
+- Chinese, Japanese, or Korean glyphs look wrong on Windows or Linux. Open PDF **Fonts** and choose a CJK font explicitly under **Chinese, Japanese, Korean** (macOS chooses a fallback automatically; Windows and Linux need a font selected).
+- Styling differs from the note or wide tables clip. **Print styles of the theme** under **Links and saving** is off by default so exports match Orbit's clean print layout; check **Extra CSS for PDF export** if custom rules apply. Turn on **Wrap long lines of code** and **Shrink wide tables and formulas** under **Page breaks**, or switch to **Landscape** or **One long page**. On narrow windows, toggle between **Preview** and **Options** rather than trying to see both at once.
+- Mobile PDF or save location surprises. On mobile, PDF export uses Obsidian's native print-to-PDF only on Obsidian `1.16` or newer, exports one note at a time, has no CSS page headers or footers, no PDF outline bookmarks, and offers native paper presets rather than custom or one-long-page sizes. Use Word or Markdown for multi-note jobs on mobile. Mobile exports write `.docx` or Markdown `.zip` into the vault root and never overwrite existing files (a numeric suffix is added). On desktop, nothing is written until you press **Export** (`Cmd+Enter` on macOS, `Ctrl+Enter` on Windows and Linux), and existing folders are never merged silently.
+
+## Buttons, dialogs, or lists are cut off or hidden on a narrow pane or phone
+
+- On desktop, widen the sidebar or dialog pane. Dialogs are designed to move and resize, and export switches to one panel at a time between **Preview** and **Options**.
+- Rare or wide actions sit under **More** in the page toolbar; long-press on a phone replaces right-click and hover menus.
+- On touch screens there is no hover tooltip: open a folder's menu to see Owners and permissions (or **Who can edit…**) instead of hovering.
+- For pane layout on a phone: drag pane dividers with a finger (keyboard arrow resizing also works with a hardware keyboard on tablet); to move a file without dragging, hold the item and choose **Move to a folder…**; to import a file on a phone, place it into the vault folder with the Files app.
+- To adjust reading width on mobile, run **Make text wider**, **Make text narrower**, or **Reset text width** from the command palette, or set **Default text width** (700 to 1,700 px) under General settings for that device.
+- If controls still overlap or cannot be reached at a supported viewport size, capture a screenshot in a synthetic vault and report it with viewport dimensions and device model; multi-size geometry audits remain tracked in [#41](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/41).
+
+## Maintenance shows unreadable records, a newer-version warning, or a failed update
+
+1. Click the status bar Orbit notice on desktop or open **Maintenance** in Orbit settings (marked on both desktop and mobile) and press **Review problem** (dialog `system.problems`).
+2. "Update Orbit on this device" (records from a newer version). Files or records were written by a newer build. Your edits are still intact; this older device is holding off on records it cannot read. Update Orbit on this device before editing or importing further. Open **Maintenance** → **Version and updates** and press **Check for updates**: Orbit compares `main.js`, `manifest.json`, and `styles.css` against official release metadata and SHA-256 checksums and checks minimum Obsidian version; if offline, the check stays offline and syncs nothing. Once verified files are installed, press **Restart when idle**, which waits for running work and unsent drafts (with **Keep waiting** and **Cancel restart** after a minute), saves open tabs, re-verifies files, and restarts. Never copy only parts of a newer build over an older installation.
+3. Other unreadable records. Your changes remain stored. If the warning persists, update Orbit on the computer that wrote the latest records or run **Rebuild caches** under **Maintenance**, which rebuilds local indexes without touching notes, drafts, settings, or unsynced changes.
+4. Coordinated team upgrades. Teams coordinating a format change update devices on the same day. Check the device readiness list in migration details: decision format upgrades require a compatible device for every member, and store upgrades require every recently active device to be compatible, so hold format upgrades until old active devices update.
+5. Taking back a recent change. Press **Undo** in the completion notice where offered, or undo in the note or view. Undo re-checks current rules and newer field values: if someone changed a field since, Orbit leaves that newer value alone rather than overwriting it. An agent can undo only its own changes, and records erased permanently cannot be restored by undo.
 
 ## Reporting a problem
 
-Include your operating system, Obsidian version, Orbit version (from `manifest.json` in the installed plugin folder), the exact name of the file you downloaded, the steps to reproduce the problem, and whether the vault is personal or shared. Never include API keys, passwords, or private notes. See [CONTRIBUTING.md](../CONTRIBUTING.md) for issue guidelines.
+Orbit keeps up to 500 redacted diagnostic entries on this device in `system.device-log`. They contain registered step names, levels (`error`, `warning`, `refused`, `slow`, `info`, `resolved`), counts, durations, and times; they contain no note text, file paths, addresses, or tokens.
+
+1. Open **Settings** → Orbit in Obsidian → **Maintenance**, expand advanced tools, and press **Open log** beside **Device log**.
+2. Use **Search the device log** to find entries around the time of the problem and read them before sharing.
+3. Press **Copy for a report** (also present in **Review problem**). Orbit copies JSON with `version` and UTC-timestamped entries to the clipboard via `system.copy-report` and sends nothing itself.
+4. Follow [SUPPORT.md](../SUPPORT.md#diagnostic-report-export) to choose a public bug report or a private security report, and redact anything in surrounding context before pasting. Include your sync mode, platform, and the steps that led to the error.

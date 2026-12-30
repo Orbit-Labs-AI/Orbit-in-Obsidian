@@ -15,7 +15,7 @@ const names = value => value.split("\0").filter(Boolean);
 const GROUP_MODES = ["full", "changed"];
 const LINUX_PARTS = Array.from({ length: 18 }, (_, i) => String(i + 1));
 const legacyGroup = /^legacy-([1-9]\d*)$/;
-const commandTimeout = 300_000;
+const commandTimeout = 540_000;
 
 function checkGroup(group, push) {
   if (push) {

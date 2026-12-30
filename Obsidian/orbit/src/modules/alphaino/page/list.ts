@@ -184,7 +184,7 @@ export const drawList: DrawList = ({ context, screens, surface: { stay, screen, 
     try {
       await stay.call(restoreChat, { chat: row.chat }, { expect: row.revision });
       tick.value += 1;
-      toast(ground, { key: `alphaino.restored:${row.chat}`, text: fill(words.chatRestored, { title: asWritten(row.title) }) });
+      toast(ground, { key: `alphaino.deleted:${row.chat}`, text: fill(words.chatRestored, { title: asWritten(row.title) }) });
     } catch (error) {
       ground.host.report(error, ground);
     }

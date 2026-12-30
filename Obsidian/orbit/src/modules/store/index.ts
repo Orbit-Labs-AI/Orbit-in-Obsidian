@@ -28,27 +28,15 @@ function drawStoreState(
       ];
       if (!active) return;
       const report = buildStoreStatus(health, stats, collections, solo);
-      const lines: Line[] = report.healthy
-        ? [{
-            kind: "item",
-            id: "store.overview",
-            icon: "hard-drive",
-            name: report.summary,
-            acts: [{
-              opens: storeDiagnostics,
-              name: { zh: "查看存储状态", en: "Inspect store" },
-            }],
-          }]
-        : [{
-            kind: "todo",
-            id: "store.attention",
-            says: report.summary,
-            act: {
-              opens: storeDiagnostics,
-              name: { zh: "查看原因", en: "See why" },
-            },
-          }];
-      show(lines);
+      const { zh, en } = report.summary;
+      show([{
+        kind: "state",
+        id: report.healthy ? "store.overview" : "store.attention",
+        tone: report.healthy ? "good" : "warn",
+        name: { zh: zh.replace(/。$/, ""), en: en.replace(/\.$/, "") },
+        ...report.healthy && { says: { zh: "Orbit 的任务、评论和其他记录都能正常读取和保存。", en: "Orbit can read and save your tasks, comments and other records." } },
+        act: { opens: storeDiagnostics, name: report.healthy ? { zh: "查看存储状态", en: "Inspect store" } : { zh: "查看原因", en: "See why" } },
+      }]);
     };
     void render();
     return () => { active = false; };

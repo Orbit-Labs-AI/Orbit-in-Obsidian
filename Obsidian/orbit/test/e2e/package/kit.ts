@@ -129,7 +129,6 @@ export async function person(name: string, seedFiles: Record<string, string | Bu
       await hand.until(label + " can be written in", (selector: string, at: number) => document.querySelectorAll(selector)[at]?.contains(document.activeElement), selector, at);
     },
     async writing() {
-      await hand.run(() => { window.app.vault.setConfig("settingsPopoutWindow", false); });
       await it.command("orbit:config.open");
       await hand.until("the settings", shows, ".setting-item", "Writing and export");
       await hand.reach("the page on writing", words, ".vertical-tab-content", "Writing and export");

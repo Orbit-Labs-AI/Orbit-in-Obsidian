@@ -1,6 +1,6 @@
 import { itemRules } from "./comment-items.ts";
 import { happened } from "./happened.ts";
-import { oldKinds, oldWriter } from "./old-records.ts";
+import { oldWriter } from "./old-records.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { itemSources } from "./search.ts";
 import { kinds as boardKinds, type KindData } from "./board.ts";
@@ -65,7 +65,7 @@ const voteFields = {
 };
 export const decisions = collection({
   oldRights: { voters: [], tieBreaker: [] },
-  id: "decision.decisions", feature: "decision.record", name: { zh: "决策", en: "Decisions" },
+  id: "decision.decisions", feature: "decision.record", name: { zh: "决策", en: "Decisions" }, proven: true,
   key: { key: decision }, shownAs: "question",
   fields: {
     ...voteFields,
@@ -678,7 +678,6 @@ export const decisionModule = contract({
     decisionsBlockKind,
     give(managedNotes, { id: "decision.notes", feature: "decision.place", data: {} }),
     give(parts, { id: "decision.of-project", feature: "project.page", data: { on: ["project"], name: { zh: "决策", en: "Decisions" }, place: "folded", order: 200, as: "rows" } }),
-    give(oldKinds, { id: "decision.old", feature: "decision.record", data: { feature: "decision.record" } }),
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
     give(progress, { id: "decision.progress", feature: "inbox.progress", data: {} }),
     give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),

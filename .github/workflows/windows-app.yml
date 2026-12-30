@@ -9,6 +9,12 @@ on:
       app_jobs:
         required: true
         type: string
+      rest_jobs:
+        required: true
+        type: string
+      budget_minutes:
+        required: true
+        type: string
       installer_os:
         required: true
         type: string
@@ -26,10 +32,12 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
   installer:
+    if: inputs.installer_os != '[]'
     name: Installer on ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -69,6 +77,82 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(inputs.app_jobs) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ fromJSON(inputs.app_job_timeout) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/orbit-next
+      - name: Verify and unpack the staged Orbit package and official Obsidian
+        shell: bash
+        env:
+          STAGE_ARTIFACT: ${{ inputs.artifact_name }}
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node Obsidian/orbit/test/e2e/windows-app.mjs
+      - name: Run packaged app checks
+        timeout-minutes: ${{ fromJSON(inputs.app_step_timeout) }}
+        shell: bash
+        env:
+          SHARD: ${{ matrix.index }}/${{ matrix.of }}
+          ORBIT_E2E_VISIBLE: '1'
+        run: |
+          display=()
+          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run -a); fi
+          "${display[@]}" npm run test:apps -- --shard "$SHARD" --package-dir "$RUNNER_TEMP/orbit" --json \
+            "$RUNNER_TEMP/orbit-results/apps.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: orbit-app-${{ runner.os }}-${{ matrix.index }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/orbit-results/
+          if-no-files-found: error
+          retention-days: 7
+
+  budget:
+    needs: [installer, app]
+    if: ${{ !cancelled() && inputs.rest_jobs != '[]' }}
+    name: Budget gate for wave 2 shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      rest_jobs: ${{ steps.gate.outputs.rest_jobs }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - id: gate
+        name: Select wave 2 shards within the billed-minute budget
+        env:
+          REST_JOBS: ${{ inputs.rest_jobs }}
+          BUDGET_MINUTES: ${{ inputs.budget_minutes }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/package-budget.mjs
+
+  app_rest:
+    needs: [budget]
+    if: >-
+      ${{ !cancelled() && needs.budget.result == 'success'
+      && needs.budget.outputs.rest_jobs != '[]' && needs.budget.outputs.rest_jobs != '' }}
+    name: Obsidian on ${{ matrix.os }} (shard ${{ matrix.index }}/${{ matrix.of }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.budget.outputs.rest_jobs) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ fromJSON(inputs.app_job_timeout) }}
     steps:

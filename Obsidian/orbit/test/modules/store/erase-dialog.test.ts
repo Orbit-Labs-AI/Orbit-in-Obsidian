@@ -96,6 +96,27 @@ test("buildEraseConfirmSpec reports only applicable unreachable notices for priv
   strictEqual(syncSpec.says[1].includes("Git"), false);
   ok(syncSpec.says[0].includes("Obsidian Sync"));
   strictEqual(syncSpec.says[0].includes("Git"), false);
+
+  const taskWithCommentsSpec = buildEraseConfirmSpec({
+    items: [
+      { of: "task.tasks", key: "task:1", label: "Task A", revision: "rev-1", dependent: false },
+      { of: "comment.threads", key: "thread:1", label: "thread:1", revision: "rev-2", dependent: true },
+      { of: "comment.comments", key: "comment:1", label: "comment:1", revision: "rev-3", dependent: true },
+      { of: "comment.comments", key: "comment:2", label: "comment:2", revision: "rev-4", dependent: true },
+      { of: "comment.comments", key: "comment:3", label: "comment:3", revision: "rev-5", dependent: true },
+    ],
+    limits: [],
+    staying: [
+      { kind: "comments", why: "rights", count: 2, by: ["Bob"] },
+      { kind: "subtasks", why: "own", count: 1 },
+    ],
+  }, { onConfirm: () => {} });
+  deepStrictEqual(taskWithCommentsSpec.title, ["彻底抹除这 1 项内容及 3 条评论？", "Erase this item and 3 comments for good?"]);
+  deepStrictEqual(taskWithCommentsSpec.items, ["Task A"]);
+  ok(taskWithCommentsSpec.says[1].includes("2 comments by Bob cannot be erased by you and will stay."));
+  ok(taskWithCommentsSpec.says[0].includes("Bob 的 2 条评论你无权彻底抹除，将会保留。"));
+  ok(taskWithCommentsSpec.says[1].includes("1 subtask will stay."));
+  ok(taskWithCommentsSpec.says[0].includes("1 项子任务将会保留。"));
 });
 
 test("permanent erase sends only the reviewed scope, keys and revisions, including dependents", { tags: ["store.erase-dialog"] }, () => {
@@ -152,7 +173,8 @@ test("Confirm sends exactly the previewed dependent revisions and only after a p
   ok(layer);
   const buttons = layer.element.querySelectorAll("button");
   strictEqual(buttons.length, 2);
-  buttons[1]!.click();
+  strictEqual(buttons[0]!.dataset.tone, "danger");
+  buttons[0]!.click();
   await world.run();
   ui.flushFrames();
   strictEqual(ui.errors.length, 0, String(ui.errors[0]));

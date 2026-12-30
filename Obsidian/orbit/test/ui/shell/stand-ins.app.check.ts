@@ -10,8 +10,14 @@ const session = await openOrbitApp({ name: "reading-stand-ins", deadlineMs: 110_
 } });
 await installWith(session.pluginDir, "../../test/ui/shell/stand-ins-sample.ts", "sample", true);
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), process.env.ORBIT_GATE_OUT && process.env.ORBIT_GATE_OUT + "/read-");
+const turn = (module: string, on: boolean) => hand.run(async (module, on) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  await orbit.me.call(orbit.named("runtime.switch-module"), { module, on, for: "device" }, { press: orbit.press() });
+  await orbit.still();
+}, module, on);
 const ready = async () => {
   await hand.until("sample command", () => (window as any).app.commands.commands["orbit:reading-sample.begin"]);
+  await turn("card", false);
   await hand.run(() => (window as any).app.commands.executeCommandById("orbit:reading-sample.begin"));
   await hand.until("reading provider", () => (window as any).sample);
 };
