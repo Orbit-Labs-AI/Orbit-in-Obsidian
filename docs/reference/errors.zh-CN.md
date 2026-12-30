@@ -22,7 +22,7 @@
 | `loop` | 这项设置因反复冲突写入已暂留在这台设备。 | 0 |
 | `missing` | 找不到这条记录。 | 42 |
 | `mixed-scope` | 批量彻底抹除时只能选择私密记录。 | 4 |
-| `not-allowed` | 这项设置已由团队锁定。 | 23 |
+| `not-allowed` | 这项设置已由团队锁定。 | 26 |
 | `off` | Orbit 暂时无法核实哪些内容可以共享。 | 5 |
 | `on-its-way` | 这条记录或其中的部分内容尚未同步到这台设备。 | 5 |
 | `over` | 本次操作已结束。 | 25 |
@@ -67,6 +67,7 @@
 | `already-asked` | [`review.submit`](review.zh-CN.md) | 这篇笔记正在审阅中；要换人、改日期，请找发起审阅的人。 |
 | `already-asking` | [`agent.ask-back`](agent.zh-CN.md) | 这个请求已经有一个问题在等待回答 |
 | `already-submitted` | [`task.submit`](task.zh-CN.md) | 任务已在等待验收，这份说明没有保存。请先退回，再重新提交。 |
+| `already-team` | [`guard.found-team`](guard.zh-CN.md) | 这个 Git 仓库已经是团队空间。请克隆它，并在打开时选择“新使用者”加入。 |
 | `always-asks` | [`tool.create-approval`](tool.zh-CN.md) | 这类修改每次都要你同意 |
 | `anchors-off` | [`task.add-passages`](task.zh-CN.md) | 现在不能读取或记下原文，尚未写入。 |
 | `anchors-off` | [`task.create`](task.zh-CN.md) | 现在不能读取或记下原文，尚未写入。 |
@@ -542,6 +543,7 @@
 | `no-folder` | [`project.create`](project.zh-CN.md) | 没有这个文件夹 |
 | `no-folder` | [`project.open-new`](project.zh-CN.md) | 没有这个文件夹 |
 | `no-footnote` | [`cite.update-citation`](cite.zh-CN.md) | 笔记里没有这个脚注。 |
+| `no-git` | [`guard.found-team`](guard.zh-CN.md) | 团队空间需要 Git 远程仓库，这个仓库还没有。请先用 Git 建立仓库并连接远程仓库。 |
 | `no-group` | [`identity.delete-group`](identity.zh-CN.md) | 没有这个小组，或者记录还没有到。 |
 | `no-group` | [`identity.update-group`](identity.zh-CN.md) | 没有这个小组，或者记录还没有到。 |
 | `no-headings` | [`compose.split`](compose.zh-CN.md) | 这篇笔记没有可以拆分的小标题。 |
@@ -750,7 +752,10 @@
 | `not-allowed` | [`agent.keep-answer`](agent.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`agent.place-answer`](agent.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
 | `not-allowed` | [`alphaino.keep-reading`](alphaino.zh-CN.md) | 只有 Orbit 自己可以这样记录 |
+| `not-allowed` | [`anchor.scrub-seen`](anchor.zh-CN.md) | 只有 Orbit 程序本身可以清理本地原文位置。 |
 | `not-allowed` | [`comment.resolve`](comment.zh-CN.md) | 你不能一起解决这些讨论。 |
+| `not-allowed` | [`inbox.scrub-reports`](inbox.zh-CN.md) | 只有 Orbit 程序本身可以清理完成报告。 |
+| `not-allowed` | [`inbox.scrub-snapshots`](inbox.zh-CN.md) | 只有 Orbit 程序本身可以清理收件箱缓存。 |
 | `not-allowed` | [`logs.record-incident`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |
 | `not-allowed` | [`logs.record-run`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |
 | `not-allowed` | [`logs.scrub-incidents`](logs.zh-CN.md) | 只有 Orbit 程序本身可以写入日志记录。 |
@@ -1061,6 +1066,7 @@
 | `private` | [`template.create`](template.zh-CN.md) | 无法确认这篇笔记可共享。请选择私密模板文件夹。 |
 | `private` | [`template.create-note`](template.zh-CN.md) | 模板或引用的笔记不是共享内容。请选择私密笔记，并取消勾选要创建的团队任务。 |
 | `private` | [`template.insert`](template.zh-CN.md) | 模板或引用的笔记不是共享内容。请选择私密笔记，并取消勾选要创建的团队任务。 |
+| `private-in-git` | [`guard.found-team`](guard.zh-CN.md) | Git 中已有私密文件，加入的人都会得到它们。请先将它们从 Git 及其历史中移除，或换用一个新的空仓库。 |
 | `private-source` | [`memory.confirm`](memory.zh-CN.md) | 共享的记忆只能引用大家都能看到的来源。 |
 | `private-source` | [`memory.create`](memory.zh-CN.md) | 共享的记忆只能引用大家都能看到的来源。 |
 | `private-source` | [`memory.replace`](memory.zh-CN.md) | 共享的记忆只能引用大家都能看到的来源。 |
@@ -1141,6 +1147,7 @@
 | `sent` | [`mention.store-sending`](mention.zh-CN.md) | 这段内容已经发出，没有再次请求 Agent |
 | `several` | [`template.create-note`](template.zh-CN.md) | 有几个同名模板，请写路径。 |
 | `several` | [`template.insert`](template.zh-CN.md) | 有几个同名模板，请写路径。 |
+| `shallow` | [`guard.found-team`](guard.zh-CN.md) | 这台电脑只有部分 Git 历史，无法核对。请先拉取完整历史。 |
 | `shape` | [`identity.create-group`](identity.zh-CN.md) | 名字用 1 到 60 个字，以字母、汉字或数字开头；中间可以有空格、点、下划线和连字符，不以空格或点结尾。 |
 | `shape` | [`identity.create-member`](identity.zh-CN.md) | 名字用 1 到 60 个字，以字母、汉字或数字开头；中间可以有空格、点、下划线和连字符，不以空格或点结尾。 |
 | `shape` | [`identity.join`](identity.zh-CN.md) | 名字用 1 到 60 个字，以字母、汉字或数字开头；中间可以有空格、点、下划线和连字符，不以空格或点结尾。 |
@@ -1276,6 +1283,7 @@
 | `uncertain` | [`agent.confirm-answer`](agent.zh-CN.md) | 回答可能已在原处。请查看后再确认，也可以复制回答。 |
 | `uncertain` | [`agent.drop-answer`](agent.zh-CN.md) | 回答可能已在原处。请查看后再确认，也可以复制回答。 |
 | `uncertain` | [`agent.place-answer`](agent.zh-CN.md) | 回答可能已在原处。请查看后再确认，也可以复制回答。 |
+| `unchecked` | [`guard.found-team`](guard.zh-CN.md) | 无法核对 Git 历史，因此没有建立团队空间。请稍后重试。 |
 | `unclear` | [`access.confirm-people`](access.zh-CN.md) | 有人尚未识别或重名。请先核对身份，再确认权限。 |
 | `unclear` | [`property.credit`](property.zh-CN.md) | 这篇笔记的属性有写法无法确定，已保持原样 |
 | `unclear` | [`property.hand-over`](property.zh-CN.md) | 这篇笔记的属性有写法无法确定，已保持原样 |
@@ -1323,6 +1331,7 @@
 | `unproven` | [`anchor.remove`](anchor.zh-CN.md) | 这个位置已不能确定，请重新选择 |
 | `unproven` | [`comment.add-passage`](comment.zh-CN.md) | 这个位置已不能确定，请重新选择 |
 | `unproven` | [`comment.create`](comment.zh-CN.md) | 这个位置已不能确定，请重新选择 |
+| `unreachable` | [`guard.found-team`](guard.zh-CN.md) | 无法连接 Git 远程仓库。请检查网络和登录状态，然后重试。 |
 | `unread` | [`memory.merge`](memory.zh-CN.md) | 这里有还没读过的说明。请先用 memory.get 读完，再交回它的 detailsDigest |
 | `unread` | [`memory.update`](memory.zh-CN.md) | 这里有还没读过的说明。请先用 memory.get 读完，再交回它的 detailsDigest |
 | `unread` | [`metrics.run-count`](metrics.zh-CN.md) | 暂时读不了 Git 历史，已有的数字保持不变。请稍后重试。 |

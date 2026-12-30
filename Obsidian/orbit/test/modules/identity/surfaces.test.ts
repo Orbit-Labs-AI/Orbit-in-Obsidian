@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { settingsParts, statusItems } from "../../../src/kernel/index.ts";
 import type { Line } from "../../../src/kernel/index.ts";
 import { waiting, type WaitingSource } from "../../../src/contracts/inbox.ts";
+import { foundTeam, foundTeamDialog } from "../../../src/contracts/guard-team.ts";
 import { page, trustDevice, updateAgent } from "../../../src/contracts/identity.ts";
 import { drawWorkspace } from "../../../src/modules/identity/overview.ts";
 import { meet, Seat } from "./seats.ts";
@@ -40,7 +41,7 @@ for (const unsigned of [true, false]) {
   });
 }
 
-test("Settings say whom the vault is for: alone without a word about others, in a team with its name", { tags: ["identity.overview", "ui.solo-copy-guard"] }, async t => {
+test("Settings say whom the vault is for: alone with the way to a team workspace on a computer, in a team with its name", { tags: ["identity.overview", "ui.solo-copy-guard"] }, async t => {
   const mac = await Seat.at("Mac"), stop = new AbortController();
   t.after(async () => {
     stop.abort();
@@ -49,12 +50,27 @@ test("Settings say whom the vault is for: alone without a word about others, in 
   });
   const [alone, ...more] = (await partOf(mac, "identity.workspace", stop.signal))();
   assert.ok(alone?.kind === "state" && !more.length);
-  assert.deepEqual([alone.name.zh, alone.name.en, alone.says?.zh.split("，Orbit")[0]], ["个人空间", "Personal workspace", "这个仓库是个人空间，供你和你的 Agent 使用"]);
-  assert.doesNotMatch(JSON.stringify(alone), /成员|团队|维护者|别人|其他人|\b(members?|teams?|maintainers?|others|people)\b/i);
+  assert.deepEqual([alone.name.zh, alone.name.en], ["个人空间", "Personal workspace"]);
+  assert.equal(alone.says?.zh, "只有你和你的 Agent 使用这个仓库。要和别人一起用，可以把它变成团队空间。");
+  assert.equal(alone.says?.en, "Only you and your agents use this vault. To use it together with others, turn it into a team workspace.");
+  assert.deepEqual(pressesOf(alone).map(pressedId), [foundTeamDialog.id]);
+  assert.deepEqual(pressesOf(alone)[0]?.name, foundTeam.name);
   let team: readonly Line[] = [];
-  drawWorkspace({ workspace: { kind: "team", name: "Coastal birds" } }, lines => { team = lines; });
+  drawWorkspace({ workspace: { kind: "team", name: "Coastal birds" }, deviceKind: "computer" }, lines => { team = lines; });
   assert.ok(team[0]?.kind === "state" && team[0].says?.zh.startsWith("“Coastal birds”是团队空间") && team[0].says.en.startsWith("“Coastal birds” is a team workspace"));
   assert.deepEqual(team[0].name, { zh: "团队空间：Coastal birds", en: "Team workspace: Coastal birds" });
+  assert.deepEqual(pressesOf(team[0]), []);
+});
+
+test("on a phone the workspace row has no act and says to set it up on a computer", { tags: ["identity.overview"] }, () => {
+  let lines: readonly Line[] = [];
+  drawWorkspace({ workspace: { kind: "solo", name: "Vault" }, deviceKind: "phone" }, value => { lines = value; });
+  const [alone] = lines;
+  assert.ok(alone?.kind === "state");
+  assert.equal(alone.name.en, "Personal workspace");
+  assert.equal(alone.says?.en, "Only you and your agents use this vault. To use it together with others, turn it into a team workspace. Set it up on a computer.");
+  assert.equal(alone.says?.zh, "只有你和你的 Agent 使用这个仓库。要和别人一起用，可以把它变成团队空间。请在电脑上建立。");
+  assert.deepEqual(pressesOf(alone), []);
 });
 
 const waitingOf = (seat: Seat, signal: AbortSignal) => new Promise<WaitingSource>(resolve => {

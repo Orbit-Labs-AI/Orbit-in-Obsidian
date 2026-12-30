@@ -10,7 +10,7 @@ Choose 7, 30, 90 or 365 days. When the preceding period of the same length has c
 
 From the page menu, choose **All numbers**. Use **Customize** to move, resize or hide charts, bring one back or restore the original layout on this device. Choose **Done** when you finish.
 
-Saved metric pages keep only the questions and the places of their tiles; opening one asks again. Personal pages stay on this computer; shared pages are published for the whole workspace.
+From the page menu, open **Metric pages** to compose pages of metric questions. A saved page keeps only the questions and the places of its tiles; opening it asks again. Personal pages stay on this computer; shared pages are published for the whole workspace. Choose **Explain** beside a figure to see its formula, definition version, counted numerator and denominator, and what is missing, and **Forecast** for the P50 and P85 completion days from 28 or 56 days of delivery throughput.
 
 ## Read a chart
 

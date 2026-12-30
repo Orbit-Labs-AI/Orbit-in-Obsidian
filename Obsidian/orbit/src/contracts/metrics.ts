@@ -427,7 +427,7 @@ export const explainMetric = operation({
 export const forecastMetric = operation({
   id: "metrics.forecast", feature: "metrics.measure", does: "read", agent: "may",
   name: { zh: "预测完工时间", en: "Forecast completion" },
-  what: { zh: "用最近 28 或 56 天每天的交付吞吐量，按给定种子做确定性的重采样模拟，给出剩余事项的中位与 85 分位完工日，以及截止日前的完成概率。没有正的吞吐样本时明确拒绝，不编造日期。团队样本同样要求至少四人计入。", en: "Resamples daily delivery throughput of the last 28 or 56 days with the given seed and returns the P50 and P85 completion days for the remaining work, plus the chance of finishing by a milestone. Without positive throughput samples it refuses instead of inventing dates. Team samples also require at least four people." },
+  what: { zh: "用最近 28 或 56 天每天的交付吞吐量，按给定种子做确定性的重采样模拟，给出剩余事项的 50 分位与 85 分位完工日，以及截止日前的完成概率。没有正的吞吐样本时明确拒绝，不编造日期。团队样本同样要求至少四人计入。", en: "Resamples daily delivery throughput of the last 28 or 56 days with the given seed and returns the P50 and P85 completion days for the remaining work, plus the chance of finishing by a milestone. Without positive throughput samples it refuses instead of inventing dates. Team samples also require at least four people." },
   input: shape({
     metric: maybe(metricId, { zh: "默认 flow.throughput", en: "flow.throughput unless given" }),
     remaining: whole(1, 1_000, { zh: "还剩多少项", en: "How many items remain" }),
@@ -537,7 +537,7 @@ export const listDefinitions = operation({
   name: { zh: "查看指标的算法", en: "List how metrics are counted" },
   what: { zh: "列出这里能统计的每个指标：编号、名称、单位和算法。引用数字前先看清它算了什么。", en: "Every metric that can be counted here, with its name, unit and definition. Read what a number counts before quoting it." },
   input: shape({}),
-  output: shape({ metrics: list(shape({ metric: metricId, name: saying, unit: saying, how: saying, now: flag({ zh: "是当前状态，不是某天发生的事", en: "How things stand, not what happened on a day" }) }), limits.metrics), catalog: list(catalogEntry, 40, { zh: "三十六个标准指标的唯一定义", en: "The single definition of each of the 36 standard metrics" }) }),
+  output: shape({ metrics: list(shape({ metric: metricId, name: saying, unit: saying, how: saying, now: flag({ zh: "是当前状态，不是某天发生的事", en: "How things stand, not what happened on a day" }) }), limits.metrics), catalog: list(catalogEntry, 40, { zh: "36 个标准指标的唯一定义", en: "The single definition of each of the 36 standard metrics" }) }),
   example: { input: {} },
 });
 

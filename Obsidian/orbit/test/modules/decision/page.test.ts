@@ -98,7 +98,7 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await until((key: DecisionKey) => votes.row(key).ballots["p-lin"]!.length === 3, key);
     await until(() => document.querySelectorAll(".orbit-dialog [role=radio][aria-checked=true]").length === 1);
     strictEqual((await read())[1], "on|140 g matte coated paper|2 votes|沈以宁, You");
-    await press("All actions");
+    await press("More");
     await press("Withdraw the vote");
     await until((key: DecisionKey) => votes.row(key).ballots["p-lin"]!.length === 4, key);
     await press("Undo");
@@ -135,7 +135,7 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await shows("Decided"); await shows("4 people voted until");
     deepStrictEqual(await read(), ["won|140 g matte coated paper|3 votes|沈以宁, Jonas Weber, You", "shown|120 g lightweight paper|1 vote|Marta Okafor", "shown|128 g coated paper for the plates only|0 votes|"]);
     strictEqual(await screen.run(() => document.querySelectorAll(".orbit-dialog .orbit-answers button").length), 0);
-    await press("All actions");
+    await press("More");
     await press("Add the reason");
     await until(() => document.activeElement?.matches("textarea") === true);
     await screen.type("It takes the colours better.");

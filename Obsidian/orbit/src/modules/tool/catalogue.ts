@@ -1,5 +1,5 @@
 import { drivers, type DriverData } from "../../contracts/agent.ts";
-import { limits } from "../../contracts/tool.ts";
+import { isSideEffectFreeRead, limits } from "../../contracts/tool.ts";
 import type { AnyOperation, Context, Contract, Eye, Language, ModuleState, Type, When } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
 
@@ -63,6 +63,7 @@ export class Catalogue {
 
   isCallable(operation: AnyOperation): boolean {
     if (operation.agent === "never" || ("silent" in operation && operation.silent) || this.#sends.has(operation.id)) return false;
+    if (operation.does === "read" && !isSideEffectFreeRead(operation)) return false;
     return whenMatches(operation.when, this.#context.workspace.kind, this.deviceKind, this.#context.role());
   }
 
@@ -77,7 +78,7 @@ export class Catalogue {
     return entries.sort((a, b) => a.operation.id.localeCompare(b.operation.id));
   }
 
-  findOperationByName(query: string): { readonly entry: Entry; readonly hidden: false } | { readonly operation: AnyOperation; readonly hidden: "person-only" } | null {
+  findOperationByName(query: string): { readonly entry: Entry; readonly hidden: false } | { readonly operation: AnyOperation; readonly hidden: "person-only" } | { readonly operation: AnyOperation; readonly hidden: "not-readable" } | null {
     const normalized = query.trim().toLowerCase();
     if (!normalized) return null;
     for (const entry of this.callableEntries()) {
@@ -89,6 +90,7 @@ export class Catalogue {
         if (("silent" in op && op.silent) || this.#sends.has(op.id)) continue;
         if (!whenMatches(op.when, this.#context.workspace.kind, this.deviceKind, this.#context.role())) continue;
         if (op.agent === "never") return { operation: op, hidden: "person-only" };
+        if (op.does === "read" && !isSideEffectFreeRead(op)) return { operation: op, hidden: "not-readable" };
       }
     }
     return null;

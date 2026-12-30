@@ -258,6 +258,7 @@ export const openIdentity = operation({
   feature: "identity.overview",
   does: "read",
   agent: "may",
+  opens: "page",
   name: { zh: "打开身份与设备", en: "Open identity and devices" },
   what: { zh: "显示我、我的 Agent 和我的设备。", en: "Shows me, my agents and my devices." },
   input: invitationInput,

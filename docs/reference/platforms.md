@@ -38,7 +38,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`genui`](genui.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.md) | 27 | 0 | 27 | 0 |
 | [`graph`](graph.md) | 15 | 13 | 2 | 0 |
-| [`guard`](guard.md) | 17 | 9 | 8 | 0 |
+| [`guard`](guard.md) | 18 | 9 | 9 | 0 |
 | [`history`](history.md) | 8 | 7 | 1 | 0 |
 | `host` | 7 | 3 | 4 | 0 |
 | [`identity`](identity.md) | 20 | 19 | 1 | 0 |
@@ -71,7 +71,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 18 | 17 | 1 | 0 |
-| Total | 1068 | 882 | 186 | 0 |
+| Total | 1069 | 882 | 187 | 0 |
 
 ## Differences by module
 
@@ -287,6 +287,7 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
+| `guard.found-team` | Set up a team workspace | Tablet, Phone | Not available | Setting up a team workspace needs a computer with Git. |
 | `guard.git-attributes` | Protect Git attributes and binary files | Tablet, Phone | Not available | .gitattributes and Git binary-filter checks run only on a computer with Git. |
 | `guard.git-hook` | Pre-commit Git hook for protected paths | Tablet, Phone | Not available | Git pre-commit hooks run only on a computer with Git. |
 | `guard.hold-unverified-config` | Hold unverified team settings and builds | Tablet, Phone | Another way | Orbit's own team settings use signed Orbit records on every device; Git-synced .obsidian settings and builds are held only on computers with Git. |
@@ -401,7 +402,9 @@ Generated from the `platforms` and `platformsZh` fields in `src/modules/*/featur
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
-| `search.files` | Search the words in attachments | Tablet, Phone | Another way | found by name, and one file of up to 20 MB is read when it is asked for; a computer searches inside all |
+| `search.files` | Search the words in attachments | Linux | Another way | found by name, and picture and scanned-page words are not read locally on Linux; macOS and Windows computers read them on the computer |
+| `search.files` | Search the words in attachments | Tablet, Phone | Another way | phones and tablets do not read words inside pictures or scanned PDF pages locally; pictures and scanned pages are found by name only, and one PDF of up to 20 MB can still show its embedded text when excerpts are asked for |
+| `search.files` | Search the words in attachments | Windows | Another way | Windows OCR reads words only in language packs installed for Windows text recognition and WebP or HEIC pictures also need their Windows codecs; anything it cannot read is found by name and search says so |
 | `search.keep-up` | Search keeps up with changes | Tablet, Phone | Another way | it reads when somebody searches, not at the start, and lets go two minutes later |
 | `search.magnifier` | The magnifier opens Orbit's search | Phone | Another way | the search stands in the left drawer, without a hotkey |
 | `search.meaning` | Find by meaning | Tablet, Phone | Not available | vectors take more memory than a phone gives; words, names and pinyin are searched there |

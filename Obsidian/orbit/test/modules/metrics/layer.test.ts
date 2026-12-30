@@ -242,7 +242,7 @@ test("shared pages refuse non-maintainer record writes in access recordRules and
   const installed = [modules.find(m => m.of.id === "access")!, modules.find(m => m.of.id === "metrics")!];
   const devices = ["ann", "bob"].map(name => new TeamDevice(world, installed, name));
   for (const device of devices) device.setup = () => ({ person: device.person, workspace: { kind: "team", name: "Harbour" }, services: [verifiedGit(device.person)] });
-  const orbits = [];
+  const orbits: Awaited<ReturnType<TeamDevice["open"]>>[] = [];
   for (const device of devices) {
     const orbit = await device.open();
     await world.finish(orbit.part("access").start());

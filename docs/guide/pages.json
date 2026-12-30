@@ -241,7 +241,8 @@
             "identity.status",
             "identity.devices",
             "identity.trust",
-            "identity.remove-device"
+            "identity.remove-device",
+            "guard.found-team"
           ],
           "says": "What the name is used for; name this device, say that another one is yours after comparing its code, take a lost one off."
         },
@@ -4433,7 +4434,9 @@
           "zh": "开始团队设置",
           "for": "maintainer",
           "from": [],
-          "owns": [],
+          "owns": [
+            "guard.found-team"
+          ],
           "says": "Who starts a team that has no roster yet, and what makes Orbit refuse it."
         },
         {

@@ -35,7 +35,7 @@ export function refName(value: string) {
   return value;
 }
 
-function remoteUrl(remote: string) {
+export function remoteUrl(remote: string) {
   if (/^[\s-]|[\x00-\x1f\x7f]/.test(remote)) throw new GitError("invalid-input");
   if (isAbsolute(remote)) return remote;
   if (/^(?:ssh|https):\/\//i.test(remote)) {
