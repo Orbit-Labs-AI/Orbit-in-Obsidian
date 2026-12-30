@@ -10,33 +10,26 @@ type Movable = {
   onWindowMigrated?(run: () => void): End | void;
 };
 
-function windowOf(element: Movable): Win {
-  const win = element.ownerDocument?.defaultView;
-  if (!win) throw new Error("Expected an element in a window");
-  return win as Win;
-}
+const windowOf = (element: Movable) => element.ownerDocument?.defaultView as Win | null | undefined;
 
 /** Adoption can precede or skip Obsidian's callback. The hook wakes subscribers; only the element decides which window owns them. */
 export class ElementWindow extends Signal<Win> {
   readonly #element: Movable;
 
   constructor(element: Movable) {
+    const win = windowOf(element);
+    if (!win) throw new Error("Expected an element in a window");
     let release: End | void;
-    super(windowOf(element), {
+    super(win, {
       watched() { release = element.onWindowMigrated?.(() => this.peek()); },
       unwatched() { release?.(); },
     });
     this.#element = element;
   }
 
-  override peek() {
-    const win = windowOf(this.#element);
-    super.value = win;
-    return win;
-  }
-
   override get value() {
-    this.peek();
+    const win = windowOf(this.#element);
+    if (win) super.value = win;
     return super.value;
   }
 }
