@@ -164,6 +164,7 @@ const columnsEntry = async (lane: string, id: string) => hand.run(async (lane: s
   const name = el.querySelector<HTMLElement>(".orbit-columns-name")
   return {
     ...empty,
+    missing: null,
     level: Number(el.getAttribute("aria-level")),
     depth: el.getAttribute("data-depth"),
     path: (el.querySelector<HTMLElement>(".orbit-columns-path")?.innerText ?? "").replace(/\s+/g, " ").trim(),
@@ -296,7 +297,7 @@ step("table view: project groups, notes column, board.group-by to no group, thre
   assert.ok(groupedLeafA2, "leafA2 row in table")
   assert.ok(groupedLeafA2.belongs.includes(T.midA), "cross-project leaf names its parent: " + groupedLeafA2.belongs)
   assert.ok(groupedLeafA2.text.includes("Spec"), "notes value Spec stands on the row")
-  await hand.picture("table-grouped")
+  await shoot("table-grouped")
   await hand.pageTool("board.arrange")
   await hand.until("the Display popover", (words: string) => Boolean(document.querySelector(".orbit-layer")?.textContent?.includes(words)), say("分组", "Group by"))
   const groupLine = await hand.run((words: string) => {
@@ -339,7 +340,7 @@ step("table view: project groups, notes column, board.group-by to no group, thre
   assert.deepEqual(await boardGeometry(".orbit-table-line", ".orbit-table-view"), [])
   const focused = await tableRow(keys.root)
   assert.equal(focused.level, "1")
-  await hand.picture("table")
+  await shoot("table")
 })
 
 step("list view: project grouping keeps hierarchy, project and note facts stay distinct, and a long title opens whole on hover", async () => {
@@ -391,7 +392,7 @@ step("list view: project grouping keeps hierarchy, project and note facts stay d
     await hand.picture("list-long-hint")
     await sessionMove(2, 2)
   }
-  await hand.picture("list")
+  await shoot("list")
 })
 
 step("columns view: lanes keep project and note facts and show a same-lane family and a cross-lane parent path without overlap", async () => {
@@ -429,7 +430,7 @@ step("columns view: lanes keep project and note facts and show a same-lane famil
     }, keys.longB)
   }
   await stand.rest()
-  await hand.picture("columns")
+  await shoot("columns")
 })
 
 step("graph view: branching goal, collapsed parent drill-down, project and note facts on a chosen cross-linked leaf, and the loop told beneath the goal", async () => {
@@ -444,7 +445,7 @@ step("graph view: branching goal, collapsed parent drill-down, project and note 
   assert.ok(fault.text.includes(say("2 项互相等待", "2 tasks wait for each other")), "the loop names its two tasks: " + fault.text)
   assert.equal(fault.red, true, "the loop line is red: " + fault.color + " vs " + fault.crit)
   assert.equal(fault.visible, true, "the loop line stands in the window")
-  await hand.picture("graph")
+  await shoot("graph")
   await hand.reach("go into the collapsed parent", (id: string) => document.querySelector(`[data-map] [data-into="${CSS.escape(id)}"]`), keys.midA)
   await hand.until("the parent becomes the goal", (title: string) => (document.querySelector(".orbit-dependency-graph-heading")?.textContent ?? "").includes(title), T.midA)
   await hand.until("the way back stands", () => Boolean(document.querySelector('[data-leads="back"]')))
@@ -458,7 +459,7 @@ step("graph view: branching goal, collapsed parent drill-down, project and note 
   assert.equal(chosenLeaf?.selected, "true")
   assert.ok(chosenLeaf.text.includes(betaName), "chosen card shows Project Beta: " + chosenLeaf.text)
   assert.ok(chosenLeaf.text.includes("Spec"), "chosen card shows note Spec: " + chosenLeaf.text)
-  await hand.picture("graph-parent")
+  await shoot("graph-parent")
   await hand.key("Escape", "Escape", 27)
   await hand.until("explanation closed", () => !document.querySelector(".orbit-dependency-graph-explains"))
   await hand.reach("back to the goal", () => document.querySelector('[data-leads="back"]'))
@@ -477,7 +478,7 @@ step("graph view: branching goal, collapsed parent drill-down, project and note 
     const said = document.querySelector(".orbit-dependency-graph-explains")?.textContent ?? ""
     return said.includes(title) && said.includes("Belongs to") || said.includes(title) && said.includes("属于")
   }, T.midB)
-  await hand.picture("graph-chosen")
+  await shoot("graph-chosen")
   await hand.key("Escape", "Escape", 27)
   await hand.until("explanation closed", () => !document.querySelector(".orbit-dependency-graph-explains"))
   const last = await hand.run(async () => {
@@ -496,7 +497,7 @@ step("graph view: branching goal, collapsed parent drill-down, project and note 
   assert.ok(last, "a last card stands in the graph")
   assert.equal(last.scrolled, true, "the map is taller than its viewport at 1280x800")
   assert.equal(last.inside, true, "the last card stands inside the scroller after scrolling to it")
-  await hand.picture("graph-last")
+  await shoot("graph-last")
   await hand.reach("operate the last card", (id: string) => document.querySelector(`[data-map] [data-id="${CSS.escape(id)}"] .orbit-dependency-graph-sign`), last.id)
   await hand.until("the last card explains itself", (title: string) => (document.querySelector(".orbit-dependency-graph-explains h4")?.textContent ?? "").includes(title), last.title)
   await hand.key("Escape", "Escape", 27)
@@ -511,7 +512,7 @@ step("cycle explanation and remove-relation control at 1280 px: the red loop lin
     return said.includes(a) && said.includes(b) && Boolean(document.querySelector(".orbit-dependency-graph-explains .orbit-dependency-graph-fault button"))
   }, T.cycleA, T.cycleB)
   await stand.rest()
-  await hand.picture("graph-cycle")
+  await shoot("graph-cycle")
   await hand.reach("the remove-relation control", () => document.querySelector<HTMLElement>(".orbit-dependency-graph-explains .orbit-dependency-graph-fault button"))
   await until("the loop is gone from the engine", async () => !(await faultState()).faults.some(one => one.is === "loop"))
   await hand.until("the red loop line is gone", () => !document.querySelector(".orbit-dependency-graph-fault-says"))
@@ -532,19 +533,26 @@ step("at 390 px the narrow step rows reach their last card, and the red loop lin
   assert.ok(fault && fault.text.includes(say("2 项互相等待", "2 tasks wait for each other")), "the loop line stands at 390 px: " + JSON.stringify(fault))
   assert.equal(fault.red, true, "the loop line stays red at 390 px")
   const last = await hand.run(async () => {
-    const scroller = document.querySelector<HTMLElement>(".orbit-dependency-graph-rows")
+    const rows = document.querySelector<HTMLElement>(".orbit-step-rows")
+    let scroller = rows?.parentElement ?? null
+    while (scroller && scroller !== document.body && !(scroller.scrollHeight > scroller.clientHeight + 2 && ["auto", "scroll"].includes(getComputedStyle(scroller).overflowY))) scroller = scroller.parentElement
+    if (!scroller || scroller === document.body || scroller === document.documentElement) scroller = document.querySelector<HTMLElement>(".orbit-page-body")
     if (!scroller) return null
     scroller.scrollTop = scroller.scrollHeight
     await new Promise(done => setTimeout(done, 260))
     const frame = scroller.getBoundingClientRect()
+    const bar = document.querySelector<HTMLElement>(".mobile-navbar")?.getBoundingClientRect()
+    const floor = bar ? Math.min(frame.bottom, bar.top) : frame.bottom
     const items = [...document.querySelectorAll<HTMLElement>(".orbit-step-rows-item[data-id]")].filter(one => one.getClientRects().length)
-    const bottom = items.map(one => ({ one, box: one.getBoundingClientRect() })).sort((a, b) => b.box.bottom - a.box.bottom || b.box.right - a.box.right)[0]
-    return bottom && { id: bottom.one.dataset["id"]!, title: bottom.one.innerText.replace(/\s+/g, " ").trim(), scrolled: scroller.scrollHeight > scroller.clientHeight + 1, inside: bottom.box.top >= frame.top - 2 && bottom.box.bottom <= frame.bottom + 2 }
+    const tail = items.at(-1)
+    if (!tail) return null
+    const box = tail.getBoundingClientRect()
+    return { id: tail.dataset["id"]!, title: tail.innerText.replace(/\s+/g, " ").trim(), scrolled: scroller.scrollHeight > scroller.clientHeight + 1, inside: box.top >= frame.top - 2 && box.bottom <= floor + 2, box: { top: box.top, bottom: box.bottom }, frame: { top: frame.top, bottom: frame.bottom, floor } }
   })
   assert.ok(last, "the last step row stands")
-  assert.equal(last.scrolled, true, "the step rows scroll at 390 px")
-  assert.equal(last.inside, true, "the last step row stands inside the scroller after scrolling")
-  await hand.picture("graph-last-phone")
+  assert.equal(last.scrolled, true, "the narrow page scrolls at 390 px")
+  assert.equal(last.inside, true, "the last step row stands inside the scroller above the phone bar: " + JSON.stringify(last))
+  await shoot("graph-last-phone")
   await hand.reach("open the last step row", (id: string) => document.querySelector(`.orbit-step-rows-item[data-id="${CSS.escape(id)}"] [data-open]`), last.id)
   await hand.until("the task dialog opens", (title: string) => (document.querySelector(".orbit-dialog")?.textContent ?? "").includes(title), T.root)
   await hand.key("Escape", "Escape", 27)
@@ -555,7 +563,7 @@ step("at 390 px the narrow step rows reach their last card, and the red loop lin
     return said.includes(a) && said.includes(b) && Boolean(document.querySelector(".orbit-dependency-graph-explains .orbit-dependency-graph-fault button"))
   }, T.cycleA, T.cycleB)
   await stand.rest()
-  await hand.picture("graph-cycle-phone")
+  await shoot("graph-cycle-phone")
   await hand.reach("the remove-relation control", () => document.querySelector<HTMLElement>(".orbit-dependency-graph-explains .orbit-dependency-graph-fault button"))
   await until("the loop is gone from the engine", async () => !(await faultState()).faults.some(one => one.is === "loop"))
   await hand.until("the red loop line is gone", () => !document.querySelector(".orbit-dependency-graph-fault-says"))
@@ -566,6 +574,11 @@ async function pressExact(selector: string, words: string) {
 }
 async function sessionMove(x: number, y: number) {
   await stand.app.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
+}
+async function shoot(name: string) {
+  await sessionMove(2, 2)
+  await wait(80)
+  await hand.picture(name)
 }
 
 const ready = async () => {
