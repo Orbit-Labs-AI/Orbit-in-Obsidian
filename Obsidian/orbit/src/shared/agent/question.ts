@@ -1,7 +1,6 @@
 import type { ContextOmitted, ContextPacket, ContextSource, Packer, Reader, Takes } from "../../contracts/context.ts";
 import type { AnswerPlace, Ask } from "../../contracts/mention.ts";
-import { messages, type MessageKey } from "../../contracts/message-records.ts";
-import type { Look } from "../../kernel/index.ts";
+import type { MessageKey } from "../../contracts/message-records.ts";
 import { stripSecrets } from "../secret.ts";
 
 interface Words { readonly zh: string; readonly en: string }
@@ -42,13 +41,13 @@ export function isConfirmed(ask: Pick<Ask, "about" | "words">, { packet, said }:
 }
 
 /** Only the offer can precede posting. A message already on the board must be readable by the answering agent. */
-export function beforePosting(ask: Ask, reading: Reading, look: Pick<Look, "fate">): Words | null {
+export function beforePosting(ask: Ask, reading: Reading, as: Reader): Words | null {
   if (isConfirmed(ask, reading)) return null;
   const source = askingIn(ask);
   if (!source) return NOT_THERE;
   const message = source.startsWith("message:");
   if (reading.said !== null) return message ? OTHER_MESSAGE : OTHER_WORDS;
-  if (message && (ask.about[0].seen || look.fate(messages, source as MessageKey) !== "unknown")) return NOT_THERE;
+  if (message && (ask.about[0].seen || !as.unposted?.(source as MessageKey))) return NOT_THERE;
   return null;
 }
 
@@ -63,9 +62,9 @@ export class Readings {
   }
 
   /** For the terms: null, or why the question can't be asked. */
-  async before(as: Reader, ask: Ask, look: Pick<Look, "fate">): Promise<Words | null> {
+  async before(as: Reader, ask: Ask): Promise<Words | null> {
     const there = new Set<LineKey>();
-    const why = beforePosting(ask, await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); }), look);
+    const why = beforePosting(ask, await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); }), as);
     if (!why) this.#there.set(ask, there);
     return why;
   }

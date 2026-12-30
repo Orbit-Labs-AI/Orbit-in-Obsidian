@@ -96,7 +96,7 @@ export class ProgramDriver implements Driver {
     if (!may.yes) throw cannot("rule", may.says);
     const terms = this.#terms(ask.wish, program);
     try {
-      const changed = await this.#readings.before(as, ask, this.#context);
+      const changed = await this.#readings.before(as, ask);
       if (changed) throw cannot("unavailable", changed);
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;

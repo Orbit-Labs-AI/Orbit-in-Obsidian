@@ -210,7 +210,7 @@ export class Program implements Driver {
             return { model, thinking: level, account, destination, seal };
           })();
       const there = new Set<Key>(), reading = await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); });
-      const changed = beforePosting(ask, reading, this.#context);
+      const changed = beforePosting(ask, reading, as);
       if (changed) throw cannot("unavailable", changed);
       if (reading.chat) this.#confirmed.set(ask, this.#stamp(reading));
       this.#there.set(terms, there);

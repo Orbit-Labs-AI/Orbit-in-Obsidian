@@ -8,7 +8,6 @@ import { contextLimits } from "./context.ts";
 import { drafts, noteMarks } from "./editor.ts";
 import { eraseCopies, eraseDependents } from "./erase.ts";
 import { asked, type RequestKey } from "./ask.ts";
-import { messages } from "./message-records.ts";
 import { privateFiles, workers } from "./services.ts";
 import { undoSteps } from "./tool.ts";
 
@@ -349,7 +348,7 @@ export const alphainoModule = contract({
     en: "The agent that lives in Orbit: reads what the question is about and writes the answer through the chosen model.",
   },
   collections: [chats, nexts, readings, turns],
-  reads: [answers, drafts, messages, requests],
+  reads: [answers, drafts, requests],
   uses: [privateFiles],
   operations: { addAnswer, clearNext, createQuestion, deleteChat, getChat, getSources, keepReading, listChats, openChat, openNew, restoreChat, sendQuestion, setNext, undoRun, updateChat },
   skill: {
