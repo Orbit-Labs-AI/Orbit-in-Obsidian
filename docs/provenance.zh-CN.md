@@ -153,7 +153,7 @@
 1. **Alphainfix 的书面 MIT 同意（以 §7 台账非空为条件）：**
    - 如果 §7 记录了**任何**文件（改编自 `AlphainO` 或 PR 23 的 AlphainO 衍生辅助文件），须取得 **Alphainfix**（`github.com/Alphainfix`、`120306167+Alphainfix@users.noreply.github.com`）的签署/归档书面声明，明确授予 Orbit Labs 按 **MIT License** 重新许可与分发 `Alphainfix/AlphainO` 中每个所列路径的权限（引用提交 `0b90227d`，如使用则也引用 `PR #23` 提交 `268481163`），并确认这些文件不含 Joscha Legewie / Beaver 拥有的第三方代码。
    - 将同意记录引用（例如 PR/issue 评论 URL 或经项目负责人批准的签署提交/文件）存入 issue `#42` 的发布检查表。
-   - **归档的书面 MIT 同意（2026-12-29，PR #23 评论 `#issuecomment-8173720791`）：** `@Alphainfix` 在归档的 PR #23 评论 `#issuecomment-8173720791`（保存在维护者的私有历史仓库中）中确认 `plugins/orbit-assistant/src/zotero-bridge.js`、`plugins/orbit-assistant/src/edit-review.js` 与 `plugins/orbit-assistant/src/kept-selection.js` 不含任何 Beaver 或其他第三方代码，授予 Orbit Labs MIT 许可（使用、修改、分发及改编版本），同意以 `Co-authored-by` 署名模块化迁移进 `next`（#24），并把 PR #23 的关闭/合并留给 `@yhyfhgs`。*（注：仅覆盖这 3 个 PR #23 文件；任何其他改编进 `Obsidian/orbit/` 的 AlphainO AGPL 文件仍需要明确同意与 §7 条目。）*
+   - **归档的书面 MIT 同意（2026-12-29，PR #23 评论 `#issuecomment-8173720791`）：** `@Alphainfix` 在归档的 PR #23 评论 `#issuecomment-8173720791` 中确认 `plugins/orbit-assistant/src/zotero-bridge.js`、`plugins/orbit-assistant/src/edit-review.js` 与 `plugins/orbit-assistant/src/kept-selection.js` 不含任何 Beaver 或其他第三方代码，授予 Orbit Labs MIT 许可（使用、修改、分发及改编版本），同意以 `Co-authored-by` 署名模块化迁移进 `next`（#24），并把 PR #23 的关闭/合并留给 `@yhyfhgs`。*（注：仅覆盖这 3 个 PR #23 文件；任何其他改编进 `Obsidian/orbit/` 的 AlphainO AGPL 文件仍需要明确同意与 §7 条目。）*
    - **如果在公开发布前未取得书面同意**，在切换仓库可见性或打标签发布前，§7 中每个文件都必须替换为净室实现。
 2. **自动来源守卫检查（建议用于仓库检查或发布前验证）：**
    - **零第三方 AGPL 污染**：若 `Obsidian/orbit/` 或构建脚本引用 `@beaver/`、`@alphainz/`、`beaver.css`、`alphainz-root`、`ALPHAINZ_PACKAGES`、`ALPHAINO_DIR`、`assistant-runtime.js`，或通过 `new Function` 加载插件打包产物，则失败。
