@@ -131,7 +131,7 @@ For the steps, see [Start with Orbit](docs/guide/start.md) and [Make Orbit fit y
 
 ## Your notes stay with you
 
-A freshly installed Orbit does not use the network. Sync, link cards, GitHub and model services are all switched on by you. You decide whether the vault stays on one device or is kept in step on several, and what carries it. The other features work the same with each way, and you can change your mind later.
+A freshly installed Orbit does not use the network. Sync, link cards, GitHub, model services and optional usage data are all switched on by you. You decide whether the vault stays on one device or is kept in step on several, and what carries it. The other features work the same with each way, and you can change your mind later.
 
 | Way | Right for | Good to know |
 | --- | --- | --- |

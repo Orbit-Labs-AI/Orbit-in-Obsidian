@@ -18,7 +18,7 @@ This page says what comes after `0.1.0-dev.24`, in order, and what has to be tru
 1. Take over vaults from `0.1.0-dev.23` and Personal `0.0.12`. Old decisions with their votes and the signing keys a device trusted are not taken over, and the switch of a whole team is not proven. This step is done when copies of vaults of both kinds have switched without losing a setting, draft, comment, review, task date or link, and a person has compared them. See [Update and migrate](docs/update.md).
 2. Use it on real devices. Nobody has tried this version on a physical iPhone, iPad or Windows computer. This step is done when one person has gone through the first steps, a task, a comment, a sync and an export on each of them.
 3. Use it with real accounts. The automated checks never call the account of a model provider. This step is done when AlphainO has answered with an API key of each provider we name and with each subscription that Pi offers.
-4. Settle where usage data goes. No package contains a sender today. Before one does, it needs a receiver that can be reached over HTTPS, and sending stays off until a person turns it on. See [Privacy](docs/privacy.md).
+4. Finish verifying opt-in usage data end to end. The `0.1.0-dev.24` direct release packages include the opt-in sender targeting https://pulse.fhxgs.cc/v1/days (off by default until turned on under Settings → Orbit in Obsidian → **Maintenance** → **Send usage data**; community and default `npm run build` packages contain no sender). Complete live opt-in/opt-out verification and release registration on the receiver. See [Privacy](docs/privacy.md#usage-data).
 
 ## Next: public beta
 

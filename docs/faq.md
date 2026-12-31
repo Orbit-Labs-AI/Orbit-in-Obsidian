@@ -38,7 +38,7 @@ Git sync leaves out every folder named `private`, `私有` or `私人` and the p
 
 ## Does Orbit report how I use it?
 
-No. The released packages, and what you build with `npm run build`, contain nothing that sends usage data. Only a build made with `--usage` has such a part, and there it stays off until you turn on **Send usage data**. See [Usage data](privacy.md#usage-data).
+Not unless you turn it on. What you build from source with default `npm run build` and community builds contain nothing that sends usage data. Direct GitHub release packages are built with `--usage` targeting https://pulse.fhxgs.cc/v1/days, and stay off by default (`telemetry.send` is `false`) until the first-run notice has shown it and you turn on **Send usage data** under Settings → Orbit in Obsidian → **Maintenance**. See [Usage data](privacy.md#usage-data).
 
 ## What can an agent never do?
 

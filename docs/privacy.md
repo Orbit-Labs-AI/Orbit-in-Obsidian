@@ -13,8 +13,9 @@ Orbit has no account and no server of its own. Your notes, and what Orbit record
 | What you publish, and requests while you look at issues and pull requests | GitHub | Since you connected an account | Press **Disconnect** on the page **GitHub** |
 | What a connected program asks for | That program and the model it uses | Since you connected it | Disconnect the program |
 | Only a request, no content | Hugging Face and GitHub for the search model, GitHub for a new version of Orbit | When you press **Agree and download** or **Check for updates** | Neither runs by itself |
+| Daily operation counts and unexpected errors, without note text, titles, paths or names | Orbit Labs (https://pulse.fhxgs.cc/v1/days) in direct GitHub release packages | Only after the first-run notice and once you turn on **Send usage data** under **Maintenance** | Turn off **Send usage data** under **Maintenance** (also stops counting and clears unsent counts) |
 
-The released packages send [no usage data](#usage-data).
+Direct GitHub release packages include opt-in [usage data](#usage-data) that stays off until you turn it on; building from source with `npm run build` leaves the sender out altogether.
 
 ## What is stored where
 
@@ -85,9 +86,9 @@ Before you turn an existing vault into a team space, look into its past. Everybo
 
 ## Usage data
 
-The released packages contain nothing that sends usage data: no sender, no switch and no address. The same holds for what you build with `npm run build`, and `npm run check:public` checks it.
+Direct GitHub release packages (`main.js`, the plugin archive and `orbit-installer.zip`) are built with `--usage` and configured to send daily summaries to https://pulse.fhxgs.cc/v1/days. Sending is off by default (`telemetry.send` is `false`). Nothing is counted or sent before the first-run window has shown the notice and you have turned on **Send usage data** yourself under Settings → Orbit in Obsidian → **Maintenance**; an agent has to ask you first. Turning it off stops any transfer under way and stops counting at once. Counts that are not yet part of a message are deleted. A message that was ready is never sent any more, but stays on this device for 30 days, marked **May have arrived**. **Maintenance** → **See what was sent** shows every sent, waiting or counting day word for word.
 
-Only a direct build made with `--usage` and an explicit HTTPS receiver can send usage data. Sending is off by default. Nothing is counted before the first window has told you about it and you have turned on **Send usage data** yourself; an agent has to ask you. If you turn it on, summaries go to the receiver specified by the builder. Turning it off stops a transfer under way and the counting. Counts that are not yet part of a message are deleted. A message that was ready is never sent any more, but stays on this device for 30 days, marked **May have arrived**. **Maintenance** → **See what was sent** shows every message word for word.
+What you build from source with default `npm run build`, what `.github/workflows/draft-release.yml` builds without `--usage`, and community-directory builds contain nothing that sends usage data: no sender, no switch and no address. `npm run check:public` checks that the default community build omits all three.
 
 ### What a message contains
 

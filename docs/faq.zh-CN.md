@@ -38,7 +38,7 @@ Git 同步会跳过所有名为 `private`、`私有` 或 `私人` 的文件夹�
 
 ## Orbit 会上报我怎样使用它吗？
 
-不会。发布的安装包和用 `npm run build` 构建的插件，都不含发送使用数据的部分。只有加上 `--usage` 构建的版本才有，而且要等你打开**发送使用数据**才会发送。见[使用数据](privacy.zh-CN.md#使用数据)。
+除非你自己打开，否则不会。用默认 `npm run build` 从源码构建的插件和社区版不含任何发送使用数据的部分。GitHub 直接发布包在构建时加上了 `--usage` 并指向 https://pulse.fhxgs.cc/v1/days，默认关闭（`telemetry.send` 为 `false`），要等你看过首次启动说明并在设置 → Orbit in Obsidian → **维护**中打开**发送使用数据**才会统计和发送。见[使用数据](privacy.zh-CN.md#使用数据)。
 
 ## 哪些事 Agent 永远不能做？
 
