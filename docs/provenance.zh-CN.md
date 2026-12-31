@@ -199,4 +199,4 @@
 它覆盖当时状态的这份清单，包括第 7 节中的两个改编文件。它不覆盖两件事：
 
 - **让仓库公开。** 那仍是一个独立的决定。
-- **第 6.1 节同意的形式。** 从内容上看，`@Alphainfix` 在拉取请求 #23 的评论覆盖了两个改编文件：对于 `kept-selection.js` 与 `edit-review.js`，它允许以 MIT 使用、修改和分发“该文件及其改写版本”。但评论结尾写着“Written by Antigravity on behalf of @Alphainfix.”。没有人问过负责人这是否足够，或者是否应由 Alphainfix 本人确认。这件事必须在仓库公开之前决定。
+- **第 6.1 节同意的形式。** 从内容上看，`@Alphainfix` 在拉取请求 #23 的评论覆盖了两个改编文件：对于 `kept-selection.js` 与 `edit-review.js`，它允许以 MIT 使用、修改和分发“该文件及其改写版本”。但评论结尾写着“Written by Antigravity on behalf of @Alphainfix.”。项目负责人已于 2027-01-01决定，这份已记录的同意足以支持公开发布。

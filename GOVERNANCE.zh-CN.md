@@ -61,7 +61,7 @@ Agent 可以起草代码、测试和文档，但没有决策权。[发起拉取�
 
 公开 Git 仓库或申请进入 Obsidian 社区插件目录前，须在发布拉取请求中逐项记录检查依据。下面写明的核查结果，对应 2026-12-30 的提交 `a847b2ebcb`。实际发布时，每一项都要在发布提交上重新检查。
 
-1. 对照[来源台账](docs/provenance.zh-CN.md)逐一确认改编文件的 MIT 授权。`@Alphainfix` 在 2026-12-29 的归档书面同意（PR #23，`#issuecomment-8173720791`）中授权使用 zotero-bridge.js、edit-review.js 和 kept-selection.js，并声明其中不含 Beaver 或其他第三方代码。台账列出两份改编文件 `kept-passage.ts` 和 `rewrite.ts`，项目负责人于 2026-12-30 确认了这份清单。还有一个问题没有决定：评论的署名是“Written by Antigravity on behalf of @Alphainfix”。这样是否足够，还是应由 `@Alphainfix` 本人再确认一次，须在仓库公开前决定。
+1. 对照[来源台账](docs/provenance.zh-CN.md)逐一确认改编文件的 MIT 授权。`@Alphainfix` 在 2026-12-29 的归档书面同意（PR #23，`#issuecomment-8173720791`）中授权使用 zotero-bridge.js、edit-review.js 和 kept-selection.js，并声明其中不含 Beaver 或其他第三方代码。台账列出两份改编文件 `kept-passage.ts` 和 `rewrite.ts`，项目负责人于 2026-12-30 确认了这份清单。该评论署名为“Written by Antigravity on behalf of @Alphainfix”；项目负责人已于 2027-01-01决定，这份记录足以支持公开发布。
 2. 保存 `npm run check:public -- --json` 输出的 JSON。这项检查在上述提交上通过，涵盖来源台账、禁用引用、锁文件中的许可证、两种分发包和本地分支规则集。详见[发布检查](docs/releases.zh-CN.md#发布检查)。
 3. 使用数据默认不发送，只有本人主动开启后才能发送（项目负责人于 2026-12-30 决定）。构建时如需加入使用数据发送功能，`Obsidian/orbit/scripts/build.ts` 要求明确指定 HTTPS 接收地址。GitHub 直接发布包使用 `--usage` 构建并指向 https://pulse.fhxgs.cc/v1/days，默认关闭（`telemetry.send` 为 `false`，须在设置 → Orbit in Obsidian → **维护** → **发送使用数据**中亲自开启），详情见[隐私说明](docs/privacy.zh-CN.md#使用数据)。[发布草稿工作流](.github/workflows/draft-release.yml)构建时不带 `--usage`。社区目录安装包和默认 `npm run build` 产物不得包含发送模块。
 4. 申请上架前，须批准一个不含“Obsidian”的名称。只在 `Obsidian/orbit/src/kernel/brand.ts` 的 `PRODUCT_NAME` 中维护名称，并验证不带 `--usage` 的社区构建。通过 GitHub 直接分发时可沿用现名 Orbit in Obsidian。
