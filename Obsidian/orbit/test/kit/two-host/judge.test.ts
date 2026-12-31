@@ -691,8 +691,8 @@ const dev23Folders = {
   "orbit-diagrams": "diagrams",
 };
 
-test("seed.ts pins all ten dev.23 plugins from commit 2d147f669 (quality-18)", () => {
-  assert.equal(DEV23_COMMIT, "2d147f669");
+test("seed.ts pins all ten dev.23 plugins from commit 55255dcbc (quality-18)", () => {
+  assert.equal(DEV23_COMMIT, "55255dcbc");
   assert.deepEqual(DEV23_PLUGINS, dev23Folders);
   const checkout = resolve(import.meta.dirname, "../../../../..");
   if (!existsSync(join(checkout, ".git"))) return;

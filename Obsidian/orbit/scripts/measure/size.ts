@@ -4,7 +4,7 @@ import { join, resolve, sep } from "node:path";
 import { PLUGIN_FOLDERS } from "../../../orbit-collab-core/plugins.mjs";
 import { compileBundle } from "../build.ts";
 
-export const dev23 = "2d147f6693a10466f35fc4d9348691658db4951e";
+export const dev23 = "55255dcbc7a34bf15806d37b18648c842fe59ce5";
 const installedHash = "ee0b69ae763c0aad34b2a9accd56009cf29bb885080eb1e1030f5fa5e1f94d1e";
 const source = resolve(import.meta.dirname, "../../..");
 const folders = Object.values(PLUGIN_FOLDERS).sort();

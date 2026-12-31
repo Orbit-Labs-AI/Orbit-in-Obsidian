@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const checkout = resolve(import.meta.dirname, "../../../../..");
-export const DEV23_COMMIT = "2d147f669";
+export const DEV23_COMMIT = "55255dcbc";
 export const ORBIT_PLUGIN_FILES = Object.freeze(["manifest.json", "main.js", "styles.css"] as const);
 
 export const DEV23_PLUGINS: Readonly<Record<string, string>> = Object.freeze({
