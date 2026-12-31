@@ -76,7 +76,7 @@
     {
       "id": "start",
       "group": "begin",
-      "walked": "1c926de25036",
+      "walked": "8b2a5d401d95",
       "en": "Start with Orbit",
       "zh": "开始使用 Orbit",
       "question": {
@@ -179,7 +179,7 @@
     {
       "id": "settings",
       "group": "begin",
-      "walked": "15be72077311",
+      "walked": "8169ee47047a",
       "en": "Make Orbit fit you",
       "zh": "按你的习惯设置 Orbit",
       "question": {
@@ -297,7 +297,7 @@
     {
       "id": "earlier",
       "group": "begin",
-      "walked": "1c926de25036",
+      "walked": "8b2a5d401d95",
       "en": "Come from an earlier Orbit",
       "zh": "从旧版本换过来",
       "question": {
@@ -385,7 +385,7 @@
     {
       "id": "trouble",
       "group": "begin",
-      "walked": "831ba5c70fe4",
+      "walked": "cf57cb7054ba",
       "en": "When something is wrong",
       "zh": "出了问题",
       "question": {
@@ -549,7 +549,7 @@
           "says": "What is joined without a word, and what Orbit asks."
         }
       ],
-      "walked": "18add7c06e07"
+      "walked": "8757e6cac88b"
     },
     {
       "id": "comment",
@@ -650,7 +650,7 @@
           "says": "What Orbit finds again by itself, what it only offers, and how one chooses the passage anew."
         }
       ],
-      "walked": "d3c6857c0fa4"
+      "walked": "c4d01fc1279a"
     },
     {
       "id": "live-parts",
@@ -749,7 +749,7 @@
           "says": "What somebody reads who opens the file elsewhere."
         }
       ],
-      "walked": "05884ef186e0"
+      "walked": "fc4897d5021e"
     },
     {
       "id": "cards",
@@ -843,7 +843,7 @@
           "says": "Read the reason, then try again; addresses that are refused on purpose."
         }
       ],
-      "walked": "dbae79e530c4"
+      "walked": "6deb52785a3c"
     },
     {
       "id": "diagrams",
@@ -930,7 +930,7 @@
           "says": "Line and column of the mistake, and where one sees them."
         }
       ],
-      "walked": "18add7c06e07"
+      "walked": "8757e6cac88b"
     },
     {
       "id": "cite",
@@ -1033,7 +1033,7 @@
           ]
         }
       ],
-      "walked": "18add7c06e07"
+      "walked": "8757e6cac88b"
     },
     {
       "id": "templates",
@@ -1120,7 +1120,7 @@
           "says": "What is read, and that its programs are never run."
         }
       ],
-      "walked": "86972d7b4f15"
+      "walked": "7dd159e4cbea"
     },
     {
       "id": "check-note",
@@ -1181,7 +1181,7 @@
           ]
         }
       ],
-      "walked": "6cf9d5208d11"
+      "walked": "a4238b546611"
     },
     {
       "id": "properties",
@@ -1253,7 +1253,7 @@
           "says": "Preview, choose, run, take back."
         }
       ],
-      "walked": "dbae79e530c4"
+      "walked": "6deb52785a3c"
     },
     {
       "id": "export",
@@ -1350,7 +1350,7 @@
           "says": "The three commonest causes and what to change."
         }
       ],
-      "walked": "5f6dc185ae0f"
+      "walked": "e50316818870"
     },
     {
       "id": "tasks",
@@ -1460,12 +1460,12 @@
           "says": "Archive doesn't change the state; Delete asks first."
         }
       ],
-      "walked": "b12d93c03523"
+      "walked": "703ae46c4226"
     },
     {
       "id": "board",
       "group": "work",
-      "walked": "b12d93c03523",
+      "walked": "703ae46c4226",
       "en": "Arrange the board",
       "zh": "安排看板的显示方式",
       "question": {
@@ -1557,7 +1557,7 @@
     {
       "id": "plan",
       "group": "work",
-      "walked": "58881d5131e9",
+      "walked": "ce90fee607cb",
       "en": "See what holds up what",
       "zh": "看清任务之间的先后",
       "question": {
@@ -1662,7 +1662,7 @@
     {
       "id": "calendar",
       "group": "work",
-      "walked": "4560f1100b77",
+      "walked": "7cbf24a277dd",
       "en": "See your days",
       "zh": "按日期安排",
       "question": {
@@ -1731,7 +1731,7 @@
     {
       "id": "note-tasks",
       "group": "work",
-      "walked": "d53425213565",
+      "walked": "ac7bf0bad814",
       "en": "Tasks in your notes",
       "zh": "笔记里的任务",
       "question": {
@@ -1815,7 +1815,7 @@
     {
       "id": "projects",
       "group": "work",
-      "walked": "05884ef186e0",
+      "walked": "fc4897d5021e",
       "en": "Keep a project together",
       "zh": "管理项目",
       "question": {
@@ -1879,7 +1879,7 @@
     {
       "id": "decide",
       "group": "work",
-      "walked": "58881d5131e9",
+      "walked": "ce90fee607cb",
       "en": "Settle a question",
       "zh": "做决定",
       "question": {
@@ -1986,7 +1986,7 @@
     {
       "id": "automate",
       "group": "work",
-      "walked": "4560f1100b77",
+      "walked": "7cbf24a277dd",
       "en": "Let something happen by itself",
       "zh": "让事情自动进行",
       "question": {
@@ -2192,7 +2192,7 @@
           "says": "Nothing is sent or paid twice."
         }
       ],
-      "walked": "f2ca59d361"
+      "walked": "68030c8411"
     },
     {
       "id": "chat",
@@ -2274,7 +2274,7 @@
           "says": "How to find and restore private chats and protect their history."
         }
       ],
-      "walked": "f2ca59d361"
+      "walked": "68030c8411"
     },
     {
       "id": "agent-notes",
@@ -2336,7 +2336,7 @@
           "says": "The next round, and what an approval still says about a changed note."
         }
       ],
-      "walked": "f2ca59d361"
+      "walked": "68030c8411"
     },
     {
       "id": "messages",
@@ -2413,7 +2413,7 @@
           ]
         }
       ],
-      "walked": "f1823eb243"
+      "walked": "2fb322abd3"
     },
     {
       "id": "models",
@@ -2509,7 +2509,7 @@
           "says": "How one sees that no key remains."
         }
       ],
-      "walked": "f2ca59d361"
+      "walked": "68030c8411"
     },
     {
       "id": "agents",
@@ -2611,7 +2611,7 @@
           "says": "When it pays, and what it costs."
         }
       ],
-      "walked": "f2ca59d361"
+      "walked": "68030c8411"
     },
     {
       "id": "memory",
@@ -2674,12 +2674,12 @@
           ]
         }
       ],
-      "walked": "f2ca59d361"
+      "walked": "68030c8411"
     },
     {
       "id": "find",
       "group": "see",
-      "walked": "f1fb902887b0",
+      "walked": "b49a36f6bdc0",
       "en": "Find something again",
       "zh": "找回以前写的内容",
       "question": {
@@ -2793,7 +2793,7 @@
     {
       "id": "waiting",
       "group": "see",
-      "walked": "58881d5131e9",
+      "walked": "ce90fee607cb",
       "en": "See what waits for you",
       "zh": "查看等你处理的事",
       "question": {
@@ -2902,7 +2902,7 @@
     {
       "id": "notices",
       "group": "see",
-      "walked": "4560f1100b77",
+      "walked": "7cbf24a277dd",
       "en": "Be told without being disturbed",
       "zh": "收到通知，又不被打扰",
       "question": {
@@ -2962,7 +2962,7 @@
     {
       "id": "done",
       "group": "see",
-      "walked": "b12d93c03523",
+      "walked": "703ae46c4226",
       "en": "See what was done",
       "zh": "回看做过的事",
       "question": {
@@ -3035,7 +3035,7 @@
     {
       "id": "numbers",
       "group": "see",
-      "walked": "4560f1100b77",
+      "walked": "7cbf24a277dd",
       "en": "Read your numbers",
       "zh": "看懂统计数字",
       "question": {
@@ -3114,7 +3114,7 @@
     {
       "id": "files",
       "group": "keep",
-      "walked": "1c926de25036",
+      "walked": "8b2a5d401d95",
       "en": "Keep files in order",
       "zh": "整理文件",
       "question": {
@@ -3177,7 +3177,7 @@
     {
       "id": "panes",
       "group": "keep",
-      "walked": "15be72077311",
+      "walked": "8169ee47047a",
       "en": "Arrange the file list",
       "zh": "整理文件列表",
       "question": {
@@ -3281,7 +3281,7 @@
     {
       "id": "versions",
       "group": "keep",
-      "walked": "831ba5c70fe4",
+      "walked": "cf57cb7054ba",
       "en": "Get an earlier version back",
       "zh": "找回以前的版本",
       "question": {
@@ -3368,7 +3368,7 @@
     {
       "id": "devices",
       "group": "keep",
-      "walked": "53de1aa81bcd",
+      "walked": "12d45515468d",
       "en": "Keep your computers in step",
       "zh": "让几台设备保持同步",
       "question": {
@@ -3502,7 +3502,7 @@
     {
       "id": "two-versions",
       "group": "keep",
-      "walked": "831ba5c70fe4",
+      "walked": "cf57cb7054ba",
       "en": "When two devices changed the same thing",
       "zh": "两台设备改了同一处时",
       "question": {
@@ -3595,7 +3595,7 @@
     {
       "id": "github",
       "group": "github",
-      "walked": "831ba5c70fe4",
+      "walked": "cf57cb7054ba",
       "en": "Work with GitHub",
       "zh": "使用 GitHub",
       "question": {
@@ -3723,7 +3723,7 @@
     {
       "id": "publish",
       "group": "github",
-      "walked": "1a956b9636e6",
+      "walked": "96ee614d3457",
       "en": "Put a note on GitHub",
       "zh": "把笔记发布到 GitHub",
       "question": {
@@ -4751,7 +4751,7 @@
           ]
         }
       ],
-      "walked": "f39b0d0e99"
+      "walked": "6eb4f318e9"
     },
     {
       "id": "lead-care",
